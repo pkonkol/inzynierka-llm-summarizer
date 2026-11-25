@@ -553,6 +553,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/research/calibration/disagreements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Disagreements
+         * @description Blind: the response model drops which judge said what, so the author labels without anchoring.
+         */
+        get: operations["get_disagreements_api_v1_research_calibration_disagreements_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/calibration/disagreements/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Disagreement Verdict */
+        put: operations["save_disagreement_verdict_api_v1_research_calibration_disagreements__item_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -595,6 +632,31 @@ export interface components {
             /** Enabled */
             enabled: boolean;
         };
+        /**
+         * BlindDisagreement
+         * @description One sentence or key fact two judges disagree on, without anything that tells the author who said what.
+         */
+        BlindDisagreement: {
+            /** Item Id */
+            item_id: string;
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "faithfulness" | "key fact present";
+            /** Set Name */
+            set_name: string;
+            /** Entry Id */
+            entry_id: string;
+            /** Source Text */
+            source_text: string;
+            /** Sentences */
+            sentences: string[];
+            /** Keyfact */
+            keyfact: string | null;
+            /** Index */
+            index: number;
+        };
         /** BlindPair */
         BlindPair: {
             /** Source Id */
@@ -626,6 +688,10 @@ export interface components {
             /** Pairs */
             pairs: {
                 [key: string]: components["schemas"]["PairVerdict"];
+            };
+            /** Disagreements */
+            disagreements: {
+                [key: string]: boolean | null;
             };
         };
         /** CalibrationSampleResponse */
@@ -775,6 +841,16 @@ export interface components {
             judge_model: string | null;
             /** Rubric Version */
             rubric_version: string | null;
+        };
+        /** DisagreementVerdict */
+        DisagreementVerdict: {
+            /** Verdict */
+            verdict: boolean | null;
+        };
+        /** DisagreementsResponse */
+        DisagreementsResponse: {
+            /** Items */
+            items: components["schemas"]["BlindDisagreement"][];
         };
         /** EvaluationRunAggregateMetrics */
         EvaluationRunAggregateMetrics: {
@@ -1446,6 +1522,11 @@ export interface components {
             temperature: number | null;
             /** Judge Model */
             judge_model: string | null;
+            /**
+             * Calibrated Judges Only
+             * @default false
+             */
+            calibrated_judges_only: boolean;
         };
         /**
          * JudgeScoreSummary
@@ -1499,6 +1580,11 @@ export interface components {
              * @default false
              */
             force: boolean;
+            /**
+             * Calibrated Judges Only
+             * @default false
+             */
+            calibrated_judges_only: boolean;
         };
         /** KeepaliveResponse */
         KeepaliveResponse: {
@@ -1852,6 +1938,7 @@ export type AiMetrics = components['schemas']['AiMetrics'];
 export type AlignmentJudgement = components['schemas']['AlignmentJudgement'];
 export type AssessedSource = components['schemas']['AssessedSource'];
 export type AuthStatusResponse = components['schemas']['AuthStatusResponse'];
+export type BlindDisagreement = components['schemas']['BlindDisagreement'];
 export type BlindPair = components['schemas']['BlindPair'];
 export type BlindSummary = components['schemas']['BlindSummary'];
 export type CalibrationLabels = components['schemas']['CalibrationLabels'];
@@ -1866,6 +1953,8 @@ export type ContextExpansionResult = components['schemas']['ContextExpansionResu
 export type ContextSection = components['schemas']['ContextSection'];
 export type CrossMetrics = components['schemas']['CrossMetrics'];
 export type DeepevalItem = components['schemas']['DeepevalItem'];
+export type DisagreementVerdict = components['schemas']['DisagreementVerdict'];
+export type DisagreementsResponse = components['schemas']['DisagreementsResponse'];
 export type EvaluationRunAggregateMetrics = components['schemas']['EvaluationRunAggregateMetrics'];
 export type EvaluationRunCreateRequest = components['schemas']['EvaluationRunCreateRequest'];
 export type EvaluationRunCreateResponse = components['schemas']['EvaluationRunCreateResponse'];
@@ -2995,6 +3084,61 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PairVerdict"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalibrationLabels"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_disagreements_api_v1_research_calibration_disagreements_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DisagreementsResponse"];
+                };
+            };
+        };
+    };
+    save_disagreement_verdict_api_v1_research_calibration_disagreements__item_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisagreementVerdict"];
             };
         };
         responses: {

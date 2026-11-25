@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from ..core.auth import require_auth
 from ..core.config import settings
 from ..schemas.calibration_api import (
+    BlindDisagreement,
     BlindPair,
     BlindSummary,
     CalibrationLabels,
@@ -14,11 +15,19 @@ from ..schemas.calibration_api import (
     CalibrationSampleResponse,
     CalibrationSource,
     CalibrationSummary,
+    DisagreementSample,
+    DisagreementsResponse,
+    DisagreementVerdict,
     KeyfactsApproval,
     PairVerdict,
     SummaryLabels,
 )
-from ..services.calibration_files import read_labels, read_sample, write_labels
+from ..services.calibration_files import (
+    read_disagreements,
+    read_labels,
+    read_sample,
+    write_labels,
+)
 from ..services.metrics.fact_level_judges import MAX_KEYFACTS
 
 log = structlog.get_logger(__name__)
@@ -176,4 +185,39 @@ async def save_pair_verdict(
     labels.pairs[source_id] = payload
     write_labels(labels)
     log.info("pair verdict saved", source_id=source_id)
+    return labels
+
+
+def _disagreements_or_404(data_dir: Path) -> DisagreementSample:
+    try:
+        return read_disagreements(data_dir)
+    except FileNotFoundError as error:
+        raise HTTPException(
+            status_code=404, detail="No disagreements yet: run just e3-compare-judges disagreements"
+        ) from error
+
+
+@router.get("/disagreements", response_model=DisagreementsResponse)
+async def get_disagreements(data_dir: CalibrationDataDir) -> DisagreementsResponse:
+    """Blind: the response model drops which judge said what, so the author labels without anchoring."""
+    log.debug("reading judge disagreements", data_dir=str(data_dir))
+    items = _disagreements_or_404(data_dir).items
+    return DisagreementsResponse(
+        items=[BlindDisagreement.model_validate(item.model_dump()) for item in items]
+    )
+
+
+@router.put("/disagreements/{item_id}", response_model=CalibrationLabels)
+async def save_disagreement_verdict(
+    item_id: str, payload: DisagreementVerdict, data_dir: CalibrationDataDir
+) -> CalibrationLabels:
+    log.debug("saving disagreement verdict", item_id=item_id)
+    item_ids = {item.item_id for item in _disagreements_or_404(data_dir).items}
+    if item_id not in item_ids:
+        raise HTTPException(status_code=404, detail=f"Disagreement {item_id} not found")
+
+    labels = read_labels()
+    labels.disagreements[item_id] = payload.verdict
+    write_labels(labels)
+    log.info("disagreement verdict saved", item_id=item_id, labelled=len(labels.disagreements))
     return labels

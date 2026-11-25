@@ -1,6 +1,7 @@
 import {
   type AdminRoute,
   CALIBRATION_DEV_PATH,
+  CALIBRATION_DISAGREEMENTS_DEV_PATH,
   contextExpansionDevPath,
   EVALUATION_IMPORT_PATH,
   EVALUATION_SETS_PATH,
@@ -83,6 +84,7 @@ const NAV_TAB: Record<AdminRoute["tab"], NavTab["tab"]> = {
   run: "sets",
   contextExpansionDev: "sets",
   calibrationDev: "sets",
+  calibrationDisagreementsDev: "sets",
 };
 
 /** The breadcrumb ancestors of a set or a run, so the labels are written in one place only. */
@@ -100,6 +102,7 @@ function currentSubpath(route: AdminRoute): string | null {
   if (route.tab === "run") return evaluationRunPath(route.runId);
   if (route.tab === "contextExpansionDev") return contextExpansionDevPath(route.runId);
   if (route.tab === "calibrationDev") return CALIBRATION_DEV_PATH;
+  if (route.tab === "calibrationDisagreementsDev") return CALIBRATION_DISAGREEMENTS_DEV_PATH;
   if (route.tab === "all" && route.jobId) return jobPath(route.jobId);
   return null;
 }
@@ -178,6 +181,12 @@ export function NavDock({ route, isLoggedIn }: NavDockProps) {
             <PathLink
               href={CALIBRATION_DEV_PATH}
               description="Kalibracja sędziów: etykiety zdań, keyfactów i par na ślepo. Tylko w trybie deweloperskim."
+              isCurrent={false}
+              className="text-mute"
+            />
+            <PathLink
+              href={CALIBRATION_DISAGREEMENTS_DEV_PATH}
+              description="Niezgodności dwóch sędziów: ocena spornych zdań i keyfactów na ślepo. Tylko w trybie deweloperskim."
               isCurrent={false}
               className="text-mute"
             />

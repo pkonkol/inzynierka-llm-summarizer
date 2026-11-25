@@ -1278,7 +1278,8 @@
                 "$ref": "#/components/schemas/JudgesRequest",
                 "default": {
                   "judge_model": "openrouter:tencent/hy4-flash",
-                  "force": false
+                  "force": false,
+                  "calibrated_judges_only": false
                 }
               }
             }
@@ -1577,6 +1578,90 @@
           }
         }
       }
+    },
+    "/api/v1/research/calibration/disagreements": {
+      "get": {
+        "tags": [
+          "calibration"
+        ],
+        "summary": "Get Disagreements",
+        "description": "Blind: the response model drops which judge said what, so the author labels without anchoring.",
+        "operationId": "get_disagreements_api_v1_research_calibration_disagreements_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisagreementsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/research/calibration/disagreements/{item_id}": {
+      "put": {
+        "tags": [
+          "calibration"
+        ],
+        "summary": "Save Disagreement Verdict",
+        "operationId": "save_disagreement_verdict_api_v1_research_calibration_disagreements__item_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisagreementVerdict"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalibrationLabels"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1698,6 +1783,69 @@
         ],
         "title": "AuthStatusResponse"
       },
+      "BlindDisagreement": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "faithfulness",
+              "key fact present"
+            ],
+            "title": "Metric"
+          },
+          "set_name": {
+            "type": "string",
+            "title": "Set Name"
+          },
+          "entry_id": {
+            "type": "string",
+            "title": "Entry Id"
+          },
+          "source_text": {
+            "type": "string",
+            "title": "Source Text"
+          },
+          "sentences": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sentences"
+          },
+          "keyfact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyfact"
+          },
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "metric",
+          "set_name",
+          "entry_id",
+          "source_text",
+          "sentences",
+          "keyfact",
+          "index"
+        ],
+        "title": "BlindDisagreement",
+        "description": "One sentence or key fact two judges disagree on, without anything that tells the author who said what."
+      },
       "BlindPair": {
         "properties": {
           "source_id": {
@@ -1769,13 +1917,28 @@
             },
             "type": "object",
             "title": "Pairs"
+          },
+          "disagreements": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Disagreements"
           }
         },
         "type": "object",
         "required": [
           "summaries",
           "keyfacts",
-          "pairs"
+          "pairs",
+          "disagreements"
         ],
         "title": "CalibrationLabels"
       },
@@ -2209,6 +2372,42 @@
           "rubric_version"
         ],
         "title": "DeepevalItem"
+      },
+      "DisagreementVerdict": {
+        "properties": {
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verdict"
+        ],
+        "title": "DisagreementVerdict"
+      },
+      "DisagreementsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BlindDisagreement"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "DisagreementsResponse"
       },
       "EvaluationRunAggregateMetrics": {
         "properties": {
@@ -4125,6 +4324,11 @@
               }
             ],
             "title": "Judge Model"
+          },
+          "calibrated_judges_only": {
+            "type": "boolean",
+            "title": "Calibrated Judges Only",
+            "default": false
           }
         },
         "type": "object",
@@ -4140,7 +4344,8 @@
           "error",
           "git_sha",
           "temperature",
-          "judge_model"
+          "judge_model",
+          "calibrated_judges_only"
         ],
         "title": "JudgePassMetrics",
         "description": "Progress of the judge pass, which runs separately from the run itself.\n\ngit_sha, temperature and judge_model describe the pass as it was claimed; the judge behind a\ngiven score is the judge_model stored with that score."
@@ -4275,6 +4480,11 @@
           "force": {
             "type": "boolean",
             "title": "Force",
+            "default": false
+          },
+          "calibrated_judges_only": {
+            "type": "boolean",
+            "title": "Calibrated Judges Only",
             "default": false
           }
         },

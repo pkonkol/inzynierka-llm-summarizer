@@ -8,7 +8,12 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, TypeAdapter
 
-from ..schemas.calibration_api import CalibrationLabels, CalibrationSample, CalibrationSplit
+from ..schemas.calibration_api import (
+    CalibrationLabels,
+    CalibrationSample,
+    CalibrationSplit,
+    DisagreementSample,
+)
 from ..schemas.judges import CoherenceResult, FactLevelResult
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -21,6 +26,7 @@ _NEGATIVE_CANDIDATES_FILE = "negative_candidates.json"
 _REVIEW_DIR = "review"
 _PREDICTIONS_DIR = "predictions"
 _LABELS_FILE = "labels.json"
+_DISAGREEMENTS_FILE = "disagreements.json"
 
 
 class NegativeExpectation(BaseModel):
@@ -71,6 +77,21 @@ def read_labels() -> CalibrationLabels:
 
 def write_labels(labels: CalibrationLabels) -> None:
     _write_atomically(LABELS_DIR / _LABELS_FILE, labels.model_dump_json(indent=2))
+
+
+def read_disagreements(data_dir: Path) -> DisagreementSample:
+    return DisagreementSample.model_validate_json(
+        (data_dir / _DISAGREEMENTS_FILE).read_text("utf-8")
+    )
+
+
+def write_disagreements(data_dir: Path, sample: DisagreementSample) -> Path:
+    """Written once: the author's labels refer to its item ids, so a new sample would orphan them."""
+    path = data_dir / _DISAGREEMENTS_FILE
+    if path.exists():
+        raise FileExistsError(f"{path} exists; labels may refer to it, move it away first")
+    _write_atomically(path, sample.model_dump_json(indent=2))
+    return path
 
 
 def negatives_collected(data_dir: Path) -> bool:

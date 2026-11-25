@@ -1,5 +1,6 @@
 """Cases cs33-cs39 and review rv5: the dev-only calibration API behind /admin/dev/calibration."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from pydantic import SecretStr
 from app.core.config import settings
 from app.routers import calibration as calibration_router
 from app.schemas.calibration_api import (
+    CalibrationLabels,
     CalibrationSample,
     CalibrationSource,
     CalibrationSummary,
@@ -196,3 +198,213 @@ def test_rv5_labelled_source_keeps_its_keyfacts(
     response = client.put(f"{PREFIX}/keyfacts/source-1", json={"keyfacts": keyfacts})
 
     assert response.status_code == status
+
+
+# ---------------------------------------------------------------- disagreement labelling
+
+FIRST_JUDGE = "openrouter:tencent/hy4-flash"
+SECOND_JUDGE = "openrouter:deepseek/deepseek-v4-pro-0813"
+GENERATOR = "qwen/qwen3.8-flash"
+RUN_ID = "run-77"
+BLIND_FIELDS = {
+    "item_id",
+    "metric",
+    "set_name",
+    "entry_id",
+    "source_text",
+    "sentences",
+    "keyfact",
+    "index",
+}
+HIDDEN_FIELDS = {
+    "first_verdict",
+    "second_verdict",
+    "first_judge",
+    "second_judge",
+    "origin",
+    "generator",
+    "run_id",
+}
+
+
+def _disagreement_item(item_id: str, metric: str, origin: str = "ai") -> dict:
+    return {
+        "item_id": item_id,
+        "metric": metric,
+        "set_name": "cnn_dailymail",
+        "entry_id": "entry-1",
+        "origin": origin,
+        "generator": GENERATOR if origin == "ai" else None,
+        "run_id": RUN_ID if origin == "ai" else None,
+        "source_text": "Alpha rose. Beta fell.",
+        "sentences": ["Alpha rose.", "Gamma held."],
+        "keyfact": "Beta fell." if metric == "key fact present" else None,
+        "index": 1,
+        "first_verdict": True,
+        "second_verdict": False,
+    }
+
+
+@pytest.fixture
+def disagreements_file(calibration_data: Path) -> Path:
+    path = calibration_data / "disagreements.json"
+    sample = {
+        "first_judge": FIRST_JUDGE,
+        "second_judge": SECOND_JUDGE,
+        "items": [
+            _disagreement_item("dis-1", "faithfulness"),
+            _disagreement_item("dis-2", "key fact present", origin="golden"),
+        ],
+    }
+    path.write_text(json.dumps(sample), "utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        pytest.param("GET", "/disagreements", None, id="list"),
+        pytest.param("PUT", "/disagreements/dis-1", {"verdict": True}, id="verdict"),
+    ],
+)
+def test_disagreement_routes_are_404_without_data_dir(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    path: str,
+    body: dict | None,
+) -> None:
+    monkeypatch.setattr(settings, "calibration_data_dir", None)
+
+    response = client.request(method, PREFIX + path, json=body)
+
+    assert response.status_code == 404
+
+
+def test_listing_disagreements_is_404_when_the_file_is_missing(
+    client: TestClient, calibration_data: Path
+) -> None:
+    response = client.get(f"{PREFIX}/disagreements")
+
+    assert response.status_code == 404
+
+
+def test_read_disagreements_returns_both_judges_and_every_item(
+    calibration_data: Path, disagreements_file: Path
+) -> None:
+    sample = files.read_disagreements(calibration_data)
+
+    assert (sample.first_judge, sample.second_judge) == (FIRST_JUDGE, SECOND_JUDGE)
+    assert [item.item_id for item in sample.items] == ["dis-1", "dis-2"]
+    assert (sample.items[0].first_verdict, sample.items[0].second_verdict) == (True, False)
+    assert sample.items[1].origin == "golden"
+    assert sample.items[1].generator is None
+
+
+def test_listing_disagreements_gives_the_items_to_label_in_stored_order(
+    client: TestClient, disagreements_file: Path
+) -> None:
+    response = client.get(f"{PREFIX}/disagreements")
+
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert [item["item_id"] for item in items] == ["dis-1", "dis-2"]
+    assert items[1] == {
+        "item_id": "dis-2",
+        "metric": "key fact present",
+        "set_name": "cnn_dailymail",
+        "entry_id": "entry-1",
+        "source_text": "Alpha rose. Beta fell.",
+        "sentences": ["Alpha rose.", "Gamma held."],
+        "keyfact": "Beta fell.",
+        "index": 1,
+    }
+
+
+def test_listing_disagreements_hides_the_judges_verdicts_and_who_wrote_the_summary(
+    client: TestClient, disagreements_file: Path
+) -> None:
+    response = client.get(f"{PREFIX}/disagreements")
+
+    for item in response.json()["items"]:
+        assert set(item) == BLIND_FIELDS
+        assert not HIDDEN_FIELDS & set(item)
+    for secret in (FIRST_JUDGE, SECOND_JUDGE, GENERATOR, RUN_ID):
+        assert secret not in response.text
+    assert "first_judge" not in response.json()
+    assert "second_judge" not in response.json()
+
+
+def test_a_verdict_on_a_disagreement_is_stored_and_the_full_labels_returned(
+    client: TestClient, disagreements_file: Path
+) -> None:
+    response = client.put(f"{PREFIX}/disagreements/dis-1", json={"verdict": True})
+
+    assert response.status_code == 200
+    assert response.json()["disagreements"] == {"dis-1": True}
+    assert files.read_labels().disagreements == {"dis-1": True}
+
+
+@pytest.mark.parametrize("verdict", [True, False, None])
+def test_getting_labels_returns_the_stored_disagreement_verdict(
+    client: TestClient, disagreements_file: Path, verdict: bool | None
+) -> None:
+    client.put(f"{PREFIX}/disagreements/dis-2", json={"verdict": verdict})
+
+    response = client.get(f"{PREFIX}/labels")
+
+    assert response.json()["disagreements"] == {"dis-2": verdict}
+
+
+def test_a_later_verdict_on_the_same_disagreement_replaces_the_earlier_one(
+    client: TestClient, disagreements_file: Path
+) -> None:
+    client.put(f"{PREFIX}/disagreements/dis-1", json={"verdict": True})
+
+    response = client.put(f"{PREFIX}/disagreements/dis-1", json={"verdict": None})
+
+    assert response.json()["disagreements"] == {"dis-1": None}
+
+
+def test_a_disagreement_verdict_keeps_the_other_labels(
+    client: TestClient, disagreements_file: Path
+) -> None:
+    client.put(f"{PREFIX}/labels/golden-x7", json=GOLDEN_LABELS.model_dump(mode="json"))
+
+    response = client.put(f"{PREFIX}/disagreements/dis-1", json={"verdict": False})
+
+    assert response.json()["summaries"]["golden-x7"] == GOLDEN_LABELS.model_dump(mode="json")
+    assert files.read_labels().summaries["golden-x7"] == GOLDEN_LABELS
+
+
+def test_a_verdict_for_an_unknown_disagreement_is_404_and_stores_nothing(
+    client: TestClient, disagreements_file: Path
+) -> None:
+    response = client.put(f"{PREFIX}/disagreements/no-such-item", json={"verdict": True})
+
+    assert response.status_code == 404
+    assert files.read_labels().disagreements == {}
+
+
+def test_a_verdict_that_is_not_a_boolean_or_null_is_422(
+    client: TestClient, disagreements_file: Path
+) -> None:
+    response = client.put(f"{PREFIX}/disagreements/dis-1", json={"verdict": "maybe"})
+
+    assert response.status_code == 422
+    assert files.read_labels().disagreements == {}
+
+
+def test_a_disagreement_verdict_without_token_is_401_when_auth_is_on(
+    client: TestClient, disagreements_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(settings, "jwt_secret", SecretStr("test-jwt-secret"))
+
+    response = client.put(f"{PREFIX}/disagreements/dis-1", json={"verdict": True})
+
+    assert response.status_code == 401
+
+
+def test_labels_start_without_disagreement_verdicts() -> None:
+    assert CalibrationLabels().disagreements == {}

@@ -28,7 +28,7 @@ from calibration.agreement_stats import (
     cluster_jackknife_interval,
     cohen_kappa,
     gwet_ac1,
-    wilson_interval,
+    share_with_intervals,
 )
 from calibration.run_grid import RESEARCH_API, authenticated_client, fetch_entries, fetch_run
 
@@ -482,11 +482,7 @@ def _agreement_row(metric: str, subset: str, atoms: list[PairedAtom]) -> str:
     first = [atom.first for atom in atoms]
     second = [atom.second for atom in atoms]
     agreed = sum(a == b for a, b in zip(first, second, strict=True))
-    agreement = (
-        f"{agreed / len(atoms):.0%} (Wilson {_interval(wilson_interval(agreed, len(atoms)))} · "
-        f"boot {_interval(cluster_bootstrap_interval(clusters, _agreement_share))} · "
-        f"jack {_interval(cluster_jackknife_interval(clusters, _agreement_share))})"
-    )
+    agreement = share_with_intervals(agreed, len(atoms), clusters, _agreement_share)
     kappa = (
         f"{_decimal(cohen_kappa(first, second))} "
         f"({_bounds(cluster_bootstrap_interval(clusters, _kappa_of_clusters))} · "
@@ -569,15 +565,6 @@ def _decimal(value: float | None) -> str:
 
 def _bounds(bounds: tuple[float, float] | None) -> str:
     return "—" if bounds is None else f"{bounds[0]:.2f}–{bounds[1]:.2f}"  # noqa: RUF001 - en dash is the range sign
-
-
-def _interval(bounds: tuple[float, float] | None) -> str:
-    if bounds is None:
-        return "—"
-    low, high = (
-        min(max(bound, 0.0), 1.0) for bound in bounds
-    )  # a proportion; jackknife can overshoot
-    return f"{low * 100:.0f}–{high * 100:.0f}"  # noqa: RUF001 - en dash is the range sign
 
 
 def _count_share(count: int, total: int) -> str:

@@ -21,11 +21,7 @@ from app.services.calibration_files import (
     read_negatives,
     read_sample,
 )
-from calibration.agreement_stats import (
-    cluster_bootstrap_interval,
-    cluster_jackknife_interval,
-    wilson_interval,
-)
+from calibration.agreement_stats import share_with_intervals
 
 DEGREE_ORDER = ["one_sentence", "two_sentences", "half", "whole"]
 SUBSETS = ["all", "golden", "ai", "negative", "same family", "other family"]
@@ -211,19 +207,6 @@ def _item_atoms(truth: _Truth, item: JudgedItem, judge_family: str) -> list[_Ato
     ]
 
 
-def _rate(value: float | None) -> str:
-    return "—" if value is None else f"{value:.0%}"
-
-
-def _interval(bounds: tuple[float, float] | None) -> str:
-    if bounds is None:
-        return "—"
-    low, high = (
-        min(max(bound, 0.0), 1.0) for bound in bounds
-    )  # a proportion; jackknife can overshoot
-    return f"{low * 100:.0f}–{high * 100:.0f}"  # noqa: RUF001 - an en dash is the range sign in the report
-
-
 def _rate_with_intervals(atoms: list[_Atom], wanted_label: bool) -> str:
     """The share of atoms with this label the judge got right, then its 95 % intervals.
 
@@ -240,11 +223,7 @@ def _rate_with_intervals(atoms: list[_Atom], wanted_label: bool) -> str:
     total = sum(cluster_total for _hits, cluster_total in clusters)
     if total == 0:
         return "—"
-    return (
-        f"{hits / total:.0%} (Wilson {_interval(wilson_interval(hits, total))} · "
-        f"boot {_interval(cluster_bootstrap_interval(clusters, _pooled_share))} · "
-        f"jack {_interval(cluster_jackknife_interval(clusters, _pooled_share))})"
-    )
+    return share_with_intervals(hits, total, clusters, _pooled_share)
 
 
 def _pooled_share(clusters: Sequence[tuple[int, int]]) -> float | None:
@@ -266,8 +245,8 @@ def _agreement_table(atoms: list[_Atom]) -> list[str]:
                 [atom.label for atom in chosen], [atom.prediction for atom in chosen]
             )
             lines.append(
-                f"| {metric} | {subset} | {_rate_with_intervals(chosen, True)} | "
-                f"{_rate_with_intervals(chosen, False)} | {agreement.positives} | {agreement.negatives} | "
+                f"| {metric} | {subset} | {_rate_with_intervals(chosen, wanted_label=True)} | "
+                f"{_rate_with_intervals(chosen, wanted_label=False)} | {agreement.positives} | {agreement.negatives} | "
                 f"{len({atom.source_id for atom in chosen})} |"
             )
     return lines

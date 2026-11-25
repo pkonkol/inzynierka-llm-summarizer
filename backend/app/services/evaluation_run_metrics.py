@@ -144,7 +144,6 @@ async def _judge_run_entries(
                 set_entry,
                 missing,
                 judge,
-                with_summarization_metric=not calibrated_judges_only,
             )
             updated_entries += 1
     except Exception as exc:
@@ -177,6 +176,7 @@ class _MissingJudgements:
     golden: _Need
     ai: _Need
     pair: bool
+    summarization_metric: bool  # whether the golden and AI judgements include SummarizationMetric
 
     @property
     def summaries(self) -> bool:
@@ -208,6 +208,7 @@ def _missing_judgements(
         and not _has_judgement(  # an unusable pair is never stored, so a stored one is usable
             cross_metrics.get("pairwise"), judge
         ),
+        summarization_metric=not calibrated_judges_only,
     )
 
 
@@ -234,15 +235,12 @@ async def _judge_entry(
     set_entry: dict[str, Any],
     missing: _MissingJudgements,
     judge: JudgeModelRef,
-    with_summarization_metric: bool,
 ) -> None:
     entry_id = entry["entry_id"]
     log.debug("judging run entry", entry_id=entry_id)
     ai_summary = entry["ai_summary"].strip()
 
-    summaries_call = _judge_golden_and_ai(
-        set_id, set_entry, ai_summary, language, missing, judge, with_summarization_metric
-    )
+    summaries_call = _judge_golden_and_ai(set_id, set_entry, ai_summary, language, missing, judge)
     pair_call = (
         _pairwise(judge, set_entry["input_text"], ai_summary, set_entry["golden_summary"])
         if missing.pair
@@ -270,7 +268,6 @@ async def _judge_golden_and_ai(
     language: str,
     missing: _MissingJudgements,
     judge: JudgeModelRef,
-    with_summarization_metric: bool,
 ) -> tuple[SummaryJudgement | None, SummaryJudgement | None]:
     """Both need the set entry's key facts; an unusable extraction gives both an error judgement."""
     if not missing.summaries:
@@ -297,13 +294,15 @@ async def _judge_golden_and_ai(
             keyfacts,
             language,
             judge,
-            with_summarization_metric,
+            missing.summarization_metric,
         )
         if missing.golden is not _Need.NONE
         else _nothing()
     )
     ai_call = (
-        judge_summary(source_text, ai_summary, keyfacts, language, judge, with_summarization_metric)
+        judge_summary(
+            source_text, ai_summary, keyfacts, language, judge, missing.summarization_metric
+        )
         if missing.ai is not _Need.NONE
         else _nothing()
     )

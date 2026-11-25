@@ -1,4 +1,4 @@
-"""Create E3 evaluation runs through the backend API: import set files, then one run per set x model x strategy."""
+"""E3 evaluation runs through the backend API: import set files, one run per set x model x strategy, one more judge pass on existing runs."""
 
 from __future__ import annotations
 
@@ -423,7 +423,7 @@ def _read_set_file(path: Path) -> EvaluationSetImportRequest:
 
 
 def main() -> None:
-    """argparse subcommands `import` and `grid`."""
+    """argparse subcommands `import`, `grid` and `judge`."""
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest="command", required=True)
 

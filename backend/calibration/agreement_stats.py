@@ -95,6 +95,29 @@ def cluster_jackknife_interval[C](
     return full_estimate - half_width, full_estimate + half_width
 
 
+def share_with_intervals[C](
+    successes: int,
+    total: int,
+    clusters: Sequence[C],
+    statistic: Callable[[Sequence[C]], float | None],
+) -> str:
+    """`92% (Wilson 85–96 · boot 80–98 · jack 78–99)`: the share, then its three 95 % intervals."""  # noqa: RUF002 - en dash is the range sign
+    return (
+        f"{successes / total:.0%} (Wilson {_percent_range(wilson_interval(successes, total))} · "
+        f"boot {_percent_range(cluster_bootstrap_interval(clusters, statistic))} · "
+        f"jack {_percent_range(cluster_jackknife_interval(clusters, statistic))})"
+    )
+
+
+def _percent_range(bounds: tuple[float, float] | None) -> str:
+    if bounds is None:
+        return "—"
+    low, high = (
+        min(max(bound, 0.0), 1.0) for bound in bounds
+    )  # a proportion; jackknife can overshoot
+    return f"{low * 100:.0f}–{high * 100:.0f}"  # noqa: RUF001 - en dash is the range sign
+
+
 def _marginals(first: Sequence[bool], second: Sequence[bool]) -> tuple[float | None, float, float]:
     """Observed agreement and each rater's share of True; observed is None for no pairs."""
     if len(first) != len(second):

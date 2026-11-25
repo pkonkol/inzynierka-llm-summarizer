@@ -47,7 +47,6 @@ function DisagreementWorkspace({
     try {
       const saved = await saveDisagreementVerdict(item.item_id, { verdict });
       setLabels(saved);
-      setPosition(Math.min(position + 1, items.length - 1));
     } catch (error) {
       showFlash(`Nie udało się zapisać: ${errorText(error)}`, "danger");
     }

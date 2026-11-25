@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +20,11 @@ from app.services.calibration_files import (
     read_labels,
     read_negatives,
     read_sample,
+)
+from calibration.agreement_stats import (
+    cluster_bootstrap_interval,
+    cluster_jackknife_interval,
+    wilson_interval,
 )
 
 DEGREE_ORDER = ["one_sentence", "two_sentences", "half", "whole"]
@@ -85,6 +91,7 @@ class _Atom:
     label: bool | None
     prediction: bool
     subsets: tuple[str, ...]
+    source_id: str
 
 
 def model_family(model_id: str) -> str:
@@ -101,6 +108,7 @@ class _Truth:
 
     origin: str
     family: str
+    source_id: str
     sentence_faithful: list[bool | None]
     sentence_carries_keyfact: list[bool | None]
     keyfact_present: list[bool | None]
@@ -121,6 +129,7 @@ def _truths(
         summary_id: _Truth(
             origin=summaries[summary_id].origin,
             family=summary_family(summary_id),
+            source_id=summaries[summary_id].source_id,
             sentence_faithful=[sentence.faithful for sentence in label.sentences],
             sentence_carries_keyfact=[sentence.carries_keyfact for sentence in label.sentences],
             keyfact_present=label.keyfacts_present,
@@ -135,6 +144,7 @@ def _truths(
             family=summary_family(negative.base_summary_id)
             if negative.generator_model == "none"
             else model_family(negative.generator_model),
+            source_id=summaries[negative.base_summary_id].source_id,
             sentence_faithful=negative.expected.sentence_faithful,
             sentence_carries_keyfact=negative.expected.sentence_carries_keyfact,
             keyfact_present=negative.expected.keyfact_present,
@@ -189,7 +199,13 @@ def _item_atoms(truth: _Truth, item: JudgedItem, judge_family: str) -> list[_Ato
         pairs.append(("no repetition", no_repetition, None))
 
     return [
-        _Atom(metric, label, (not label) if prediction is None else prediction, subsets)
+        _Atom(
+            metric,
+            label,
+            (not label) if prediction is None else prediction,
+            subsets,
+            truth.source_id,
+        )
         for metric, label, prediction in pairs
         if label is not None
     ]
@@ -199,8 +215,48 @@ def _rate(value: float | None) -> str:
     return "—" if value is None else f"{value:.0%}"
 
 
+def _interval(bounds: tuple[float, float] | None) -> str:
+    if bounds is None:
+        return "—"
+    low, high = (
+        min(max(bound, 0.0), 1.0) for bound in bounds
+    )  # a proportion; jackknife can overshoot
+    return f"{low * 100:.0f}–{high * 100:.0f}"  # noqa: RUF001 - an en dash is the range sign in the report
+
+
+def _rate_with_intervals(atoms: list[_Atom], wanted_label: bool) -> str:
+    """The share of atoms with this label the judge got right, then its 95 % intervals.
+
+    Bootstrap and jackknife resample whole sources, because atoms of one source are not independent.
+    """
+    hits_by_source: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for atom in atoms:
+        if atom.label is wanted_label:
+            counts = hits_by_source[atom.source_id]
+            counts[0] += atom.prediction is wanted_label
+            counts[1] += 1
+    clusters = [(hits, total) for hits, total in hits_by_source.values()]
+    hits = sum(cluster_hits for cluster_hits, _total in clusters)
+    total = sum(cluster_total for _hits, cluster_total in clusters)
+    if total == 0:
+        return "—"
+    return (
+        f"{hits / total:.0%} (Wilson {_interval(wilson_interval(hits, total))} · "
+        f"boot {_interval(cluster_bootstrap_interval(clusters, _pooled_share))} · "
+        f"jack {_interval(cluster_jackknife_interval(clusters, _pooled_share))})"
+    )
+
+
+def _pooled_share(clusters: Sequence[tuple[int, int]]) -> float | None:
+    total = sum(cluster_total for _hits, cluster_total in clusters)
+    return None if total == 0 else sum(hits for hits, _total in clusters) / total
+
+
 def _agreement_table(atoms: list[_Atom]) -> list[str]:
-    lines = ["| metric | subset | TPR | TNR | n good | n bad |", "|---|---|---:|---:|---:|---:|"]
+    lines = [
+        "| metric | subset | TPR (95% CI) | TNR (95% CI) | n good | n bad | sources |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
     for metric in sorted({atom.metric for atom in atoms}):
         for subset in SUBSETS:
             chosen = [atom for atom in atoms if atom.metric == metric and subset in atom.subsets]
@@ -210,8 +266,9 @@ def _agreement_table(atoms: list[_Atom]) -> list[str]:
                 [atom.label for atom in chosen], [atom.prediction for atom in chosen]
             )
             lines.append(
-                f"| {metric} | {subset} | {_rate(agreement.true_positive_rate)} | "
-                f"{_rate(agreement.true_negative_rate)} | {agreement.positives} | {agreement.negatives} |"
+                f"| {metric} | {subset} | {_rate_with_intervals(chosen, True)} | "
+                f"{_rate_with_intervals(chosen, False)} | {agreement.positives} | {agreement.negatives} | "
+                f"{len({atom.source_id for atom in chosen})} |"
             )
     return lines
 
@@ -235,7 +292,11 @@ def _candidate_section(
     origin_by_summary = {summary.summary_id: summary.origin for summary in sample.summaries}
     split_by_source = {source.source_id: source.split for source in sample.sources}
     pair_labels = [
-        (origin_by_summary[verdict.better_summary_id] == "ai", candidate.pairs[source_id])
+        (
+            source_id,
+            origin_by_summary[verdict.better_summary_id] == "ai",
+            candidate.pairs[source_id],
+        )
         for source_id, verdict in labels.pairs.items()
         if source_id in candidate.pairs and split_by_source[source_id] == split
     ]
@@ -247,8 +308,9 @@ def _candidate_section(
             if prediction.preferred != "tie"
             else not author_prefers_ai,
             ("all",),
+            source_id,
         )
-        for author_prefers_ai, prediction in pair_labels
+        for source_id, author_prefers_ai, prediction in pair_labels
     ]
 
     usage = sum(
@@ -261,7 +323,7 @@ def _candidate_section(
         "",
         f"{len(items)} items, {errors} unusable answers; tokens in {usage.input_tokens}, out {usage.output_tokens} "
         f"(thinking {usage.thinking_tokens}); pairs judged {len(pair_labels)}, "
-        f"consistent across orders {sum(prediction.consistent for _label, prediction in pair_labels)}.",
+        f"consistent across orders {sum(prediction.consistent for _source, _label, prediction in pair_labels)}.",
         "",
         *_agreement_table(atoms),
         "",
@@ -316,7 +378,9 @@ def write_report(data_dir: Path, split: CalibrationSplit) -> Path:
         "",
         "TPR: of the atoms the author marked good, the share the judge also marked good. "
         "TNR: of the atoms the author marked bad, the share the judge caught. Unclear atoms are left out; "
-        "an unusable judge answer counts as wrong. Threshold: both ≥ 90 %.",
+        "an unusable judge answer counts as wrong. Threshold: both ≥ 90 %. "
+        "95 % intervals: Wilson treats atoms as independent; bootstrap and jackknife resample whole sources, "
+        "so with few sources they are unstable.",
         "",
     ]
     for candidate in all_predictions(data_dir):

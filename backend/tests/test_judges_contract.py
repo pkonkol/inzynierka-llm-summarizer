@@ -375,7 +375,12 @@ def judge_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     calls: list[dict] = []
 
     async def fake_judge_summary(
-        source_text: str, summary: str, keyfacts: list[str], language: str, judge: JudgeModelRef
+        source_text: str,
+        summary: str,
+        keyfacts: list[str],
+        language: str,
+        judge: JudgeModelRef,
+        with_summarization_metric: bool = True,
     ) -> SummaryJudgement:
         calls.append(
             {
@@ -770,7 +775,12 @@ async def test_an_unusable_judge_answer_is_stored_with_error_and_the_pass_contin
     monkeypatch: pytest.MonkeyPatch, mongo: SimpleNamespace, judge_calls: list[dict]
 ) -> None:
     async def judge_summary_failing_on_first_entry(
-        source_text: str, summary: str, keyfacts: list[str], language: str, judge: JudgeModelRef
+        source_text: str,
+        summary: str,
+        keyfacts: list[str],
+        language: str,
+        judge: JudgeModelRef,
+        with_summarization_metric: bool = True,
     ) -> SummaryJudgement:
         if summary == "AI summary of e1.":
             return SummaryJudgement.model_validate(_unusable_judgement(judge.model_id()))
@@ -842,6 +852,120 @@ async def test_keyfacts_are_not_extracted_when_only_the_pairwise_result_is_missi
     assert [(item["judge_model"], item["score"]) for item in pairwise] == [(MAIN_ID, 0.9)]
 
 
+# ---------------------------------------------------------------- pass: calibrated judges only
+
+
+@pytest.fixture
+def pairwise_and_keyfacts(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    """Key fact extraction and the pairwise judge, recorded; the per-summary judges are left to judge_stages."""
+    calls: list[dict] = []
+
+    async def fake_extract_keyfacts(
+        source_text: str, language: str, judge: JudgeModelRef
+    ) -> list[str]:
+        return list(KEYFACTS)
+
+    async def fake_pairwise(
+        judge: JudgeModelRef, source_text: str, ai_summary: str, golden_summary: str
+    ) -> dict:
+        calls.append({"kind": "pairwise", "judge": judge.model_id()})
+        return _pairwise_item(judge.model_id(), 0.9)
+
+    _patch_everywhere(monkeypatch, "extract_keyfacts", fake_extract_keyfacts)
+    _patch_everywhere(monkeypatch, "evaluate_pairwise_cross_deepeval", fake_pairwise)
+    return calls
+
+
+async def test_calibrated_judges_only_pass_stores_ai_judgement_without_summarization_metric(
+    mongo: SimpleNamespace, judge_stages: dict[str, Any], pairwise_and_keyfacts: list[dict]
+) -> None:
+    run_id = _seed(mongo, [_run_entry("e1")], [_set_entry("e1")])
+
+    await run_judge_pass(run_id, SECOND_ID, calibrated_judges_only=True)
+
+    [judgement] = _stored_judges(mongo, run_id, "e1")
+    assert judgement["judge_model"] == SECOND_ID
+    assert judgement["error"] is None
+    assert judgement["fact_level"] is not None
+    assert judgement["coherence"] is not None
+    assert judgement["summarization_metric"] is None
+
+
+async def test_calibrated_judges_only_pass_stores_golden_judgement_without_summarization_metric(
+    mongo: SimpleNamespace, judge_stages: dict[str, Any], pairwise_and_keyfacts: list[dict]
+) -> None:
+    run_id = _seed(mongo, [_run_entry("e1")], [_set_entry("e1")])
+
+    await run_judge_pass(run_id, SECOND_ID, calibrated_judges_only=True)
+
+    [judgement] = _stored_set_entry(mongo, "e1")["golden_judges"]
+    assert judgement["judge_model"] == SECOND_ID
+    assert judgement["fact_level"] is not None
+    assert judgement["coherence"] is not None
+    assert judgement["summarization_metric"] is None
+
+
+async def test_calibrated_judges_only_pass_never_calls_summarization_metric(
+    mongo: SimpleNamespace, judge_stages: dict[str, Any], pairwise_and_keyfacts: list[dict]
+) -> None:
+    run_id = _seed(
+        mongo, [_run_entry("e1"), _run_entry("e2")], [_set_entry("e1"), _set_entry("e2")]
+    )
+
+    await run_judge_pass(run_id, SECOND_ID, calibrated_judges_only=True)
+
+    assert {"fact_level", "coherence"} <= set(judge_stages["seen"])
+    assert "summarization" not in judge_stages["seen"]
+
+
+async def test_calibrated_judges_only_pass_computes_and_stores_no_pairwise_result(
+    mongo: SimpleNamespace, judge_stages: dict[str, Any], pairwise_and_keyfacts: list[dict]
+) -> None:
+    run_id = _seed(mongo, [_run_entry("e1")], [_set_entry("e1")])
+
+    await run_judge_pass(run_id, SECOND_ID, calibrated_judges_only=True)
+
+    assert pairwise_and_keyfacts == []
+    assert _stored_run_entry(mongo, run_id, "e1")["cross_metrics"]["pairwise"] == []
+
+
+async def test_calibrated_judges_only_pass_completes_and_counts_the_entry_as_updated(
+    mongo: SimpleNamespace, judge_stages: dict[str, Any], pairwise_and_keyfacts: list[dict]
+) -> None:
+    run_id = _seed(mongo, [_run_entry("e1")], [_set_entry("e1")])
+
+    await run_judge_pass(run_id, SECOND_ID, calibrated_judges_only=True)
+
+    status = mongo.runs.documents[0]["aggregate_metrics"]["judges"]
+    assert (status["status"], status["updated_entries"]) == ("completed", 1)
+
+
+async def test_calibrated_judges_only_pass_leaves_another_judges_pairwise_result_untouched(
+    mongo: SimpleNamespace, judge_stages: dict[str, Any], pairwise_and_keyfacts: list[dict]
+) -> None:
+    existing = _pairwise_item(MAIN_ID, 0.7)
+    run_id = _seed(mongo, [_run_entry("e1", pairwise=[existing])], [_set_entry("e1")])
+
+    await run_judge_pass(run_id, SECOND_ID, calibrated_judges_only=True)
+
+    assert _stored_run_entry(mongo, run_id, "e1")["cross_metrics"]["pairwise"] == [existing]
+
+
+async def test_default_pass_still_runs_summarization_metric_and_pairwise(
+    mongo: SimpleNamespace, judge_stages: dict[str, Any], pairwise_and_keyfacts: list[dict]
+) -> None:
+    run_id = _seed(mongo, [_run_entry("e1")], [_set_entry("e1")])
+
+    await run_judge_pass(run_id, SECOND_ID)
+
+    [judgement] = _stored_judges(mongo, run_id, "e1")
+    assert judgement["summarization_metric"] is not None
+    assert "summarization" in judge_stages["seen"]
+    assert [call["judge"] for call in pairwise_and_keyfacts] == [SECOND_ID]
+    pairwise = _stored_run_entry(mongo, run_id, "e1")["cross_metrics"]["pairwise"]
+    assert [(item["judge_model"], item["score"]) for item in pairwise] == [(SECOND_ID, 0.9)]
+
+
 # ---------------------------------------------------------------- judge_summary
 
 
@@ -885,6 +1009,20 @@ async def test_judge_summary_runs_all_three_judges_with_the_chosen_model(
         "coherence": SECOND_JUDGE,
         "summarization": SECOND_JUDGE,
     }
+
+
+async def test_judge_summary_without_summarization_metric_runs_only_the_calibrated_judges(
+    judge_stages: dict[str, Any],
+) -> None:
+    result = await judge_summary(
+        SOURCE_TEXT, GOLDEN_TEXT, KEYFACTS, "en", SECOND_JUDGE, with_summarization_metric=False
+    )
+
+    assert result.error is None
+    assert result.fact_level is not None
+    assert result.coherence is not None
+    assert result.summarization_metric is None
+    assert set(judge_stages["seen"]) == {"fact_level", "coherence"}
 
 
 @pytest.mark.parametrize("stage", ["fact_level", "coherence", "summarization"])
@@ -1183,7 +1321,9 @@ def client(monkeypatch: pytest.MonkeyPatch, mongo: SimpleNamespace) -> TestClien
 def scheduled_passes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, bool]]:
     scheduled: list[tuple[str, str, bool]] = []
 
-    async def fake_run_judge_pass(run_id: str, judge_model: str, force: bool = False) -> None:
+    async def fake_run_judge_pass(
+        run_id: str, judge_model: str, force: bool = False, calibrated_judges_only: bool = False
+    ) -> None:
         scheduled.append((run_id, judge_model, force))
 
     _patch_everywhere(monkeypatch, "run_judge_pass", fake_run_judge_pass)
@@ -1206,6 +1346,58 @@ def test_posting_without_a_body_queues_the_main_judge(
     assert response.status_code == 200
     assert response.json() == {"status": "queued", "run_id": run_id, "judge_model": MAIN_ID}
     assert scheduled_passes == [(run_id, MAIN_ID, False)]
+
+
+@pytest.fixture
+def calibrated_flags_scheduled(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """The calibrated_judges_only value each scheduled judge pass was started with."""
+    flags: list[bool] = []
+
+    async def fake_run_judge_pass(
+        run_id: str, judge_model: str, force: bool = False, calibrated_judges_only: bool = False
+    ) -> None:
+        flags.append(calibrated_judges_only)
+
+    _patch_everywhere(monkeypatch, "run_judge_pass", fake_run_judge_pass)
+    return flags
+
+
+def test_posting_calibrated_judges_only_schedules_the_pass_with_the_flag(
+    client: TestClient, mongo: SimpleNamespace, calibrated_flags_scheduled: list[bool]
+) -> None:
+    run_id = _seed_finished_run(mongo)
+
+    response = client.post(
+        f"{PREFIX}/runs/{run_id}/judges",
+        json={"judge_model": SECOND_ID, "calibrated_judges_only": True},
+    )
+
+    assert response.status_code == 200
+    assert calibrated_flags_scheduled == [True]
+
+
+def test_posting_without_the_flag_schedules_the_pass_with_all_judges(
+    client: TestClient, mongo: SimpleNamespace, calibrated_flags_scheduled: list[bool]
+) -> None:
+    run_id = _seed_finished_run(mongo)
+
+    response = client.post(f"{PREFIX}/runs/{run_id}/judges", json={"judge_model": SECOND_ID})
+
+    assert response.status_code == 200
+    assert calibrated_flags_scheduled == [False]
+
+
+def test_a_non_boolean_calibrated_judges_only_is_rejected(
+    client: TestClient, mongo: SimpleNamespace, calibrated_flags_scheduled: list[bool]
+) -> None:
+    run_id = _seed_finished_run(mongo)
+
+    response = client.post(
+        f"{PREFIX}/runs/{run_id}/judges", json={"calibrated_judges_only": "maybe"}
+    )
+
+    assert response.status_code == 422
+    assert calibrated_flags_scheduled == []
 
 
 def test_posting_a_chosen_judge_and_force_schedules_the_pass_with_them(

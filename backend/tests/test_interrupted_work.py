@@ -187,15 +187,21 @@ async def test_a_resumed_judge_pass_keeps_the_judge_it_was_claimed_with(
     run_id = ObjectId()
     interrupted_pass = {
         "_id": run_id,
-        "aggregate_metrics": {"judges": {"judge_model": "openrouter:second"}},
+        "aggregate_metrics": {
+            "judges": {
+                "status": "running",
+                "judge_model": "openrouter:second",
+                "calibrated_judges_only": True,
+            }
+        },
     }
     one_pass = MagicMock()
     one_pass.__aiter__.return_value = iter([interrupted_pass])
     runs_collection.find = MagicMock(side_effect=[_empty_cursor(), one_pass])
-    resumed: list[tuple[str, str]] = []
+    resumed: list[tuple[str, str, bool]] = []
 
-    def fake_pass(resumed_run_id: str, judge_model: str) -> str:
-        resumed.append((resumed_run_id, judge_model))
+    def fake_pass(resumed_run_id: str, judge_model: str, calibrated_judges_only: bool) -> str:
+        resumed.append((resumed_run_id, judge_model, calibrated_judges_only))
         return "judge pass"
 
     monkeypatch.setattr(interrupted_work, "run_judge_pass", fake_pass)
@@ -203,7 +209,7 @@ async def test_a_resumed_judge_pass_keeps_the_judge_it_was_claimed_with(
 
     await interrupted_work._resume_resumable_work()
 
-    assert resumed == [(str(run_id), "openrouter:second")]
+    assert resumed == [(str(run_id), "openrouter:second", True)]
 
 
 async def test_runs_expire_on_the_heartbeat_rather_than_creation_time(

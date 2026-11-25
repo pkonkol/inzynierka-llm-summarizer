@@ -189,6 +189,18 @@ e3-import *args:
 e3-grid *args:
     uv run python -m calibration.run_grid grid {{args}}
 
+# E3: one more judge pass on existing runs (default DeepSeek V4 Pro; --calibrated-judges-only skips SummarizationMetric and the pair)
+[group('e3')]
+[working-directory('backend')]
+e3-judge *args:
+    uv run python -m calibration.run_grid judge {{args}}
+
+# E3: two judges on the same runs: scores per model and judge, self-preference, agreement (report), or the sample of disagreements for the labelling page (disagreements, once)
+[group('e3')]
+[working-directory('backend')]
+e3-compare-judges *args:
+    uv run python -m calibration.compare_judges {{args}}
+
 # E3: Claude Opus reference summaries through `claude -p` (generate, resumable), then evaluation set files (build-sets)
 [group('e3')]
 [working-directory('backend')]

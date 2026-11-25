@@ -55,18 +55,21 @@ async def reset_run_judgements(run_id: str, judge_model: str) -> None:
 
 
 @track_background_work("judge_pass")
-async def run_judge_pass(run_id: str, judge_model: str, force: bool = False) -> None:
+async def run_judge_pass(
+    run_id: str, judge_model: str, force: bool = False, calibrated_judges_only: bool = False
+) -> None:
     """Judges every completed entry this judge has not judged yet, one entry at a time.
 
     Each entry is written back, and the pass heartbeat refreshed, the moment it is judged, so a
     restart mid-pass resumes from whatever is left instead of paying the judge twice.
     With force, this judge's results are dropped first; other judges' results stay.
+    calibrated_judges_only leaves out SummarizationMetric and the AI-vs-golden pair.
     """
     structlog.contextvars.bind_contextvars(run_id=run_id, judge_model=judge_model)
     try:
         if force:
             await _reset_or_fail_pass(run_id, judge_model)
-        await _judge_run_entries(run_id, JudgeModelRef.parse(judge_model))
+        await _judge_run_entries(run_id, JudgeModelRef.parse(judge_model), calibrated_judges_only)
     finally:
         structlog.contextvars.unbind_contextvars("run_id", "judge_model")
 
@@ -83,7 +86,9 @@ async def _reset_or_fail_pass(run_id: str, judge_model: str) -> None:
         raise
 
 
-async def _judge_run_entries(run_id: str, judge: JudgeModelRef) -> None:
+async def _judge_run_entries(
+    run_id: str, judge: JudgeModelRef, calibrated_judges_only: bool
+) -> None:
     run_doc = await get_evaluation_runs_collection().find_one(
         {"_id": ObjectId(run_id)},
         {
@@ -127,12 +132,19 @@ async def _judge_run_entries(run_id: str, judge: JudgeModelRef) -> None:
                 skipped_entries += 1
                 continue
             set_entry = await find_evaluation_set_entry_or_raise(set_id, entry["entry_id"])
-            missing = _missing_judgements(entry, set_entry, judge)
+            missing = _missing_judgements(entry, set_entry, judge, calibrated_judges_only)
             if not missing.anything:
                 already_scored_entries += 1
                 continue
             await _judge_entry(
-                run_id, set_id, set_doc["language"], entry, set_entry, missing, judge
+                run_id,
+                set_id,
+                set_doc["language"],
+                entry,
+                set_entry,
+                missing,
+                judge,
+                with_summarization_metric=not calibrated_judges_only,
             )
             updated_entries += 1
     except Exception as exc:
@@ -176,7 +188,10 @@ class _MissingJudgements:
 
 
 def _missing_judgements(
-    entry: dict[str, Any], set_entry: dict[str, Any], judge: JudgeModelRef
+    entry: dict[str, Any],
+    set_entry: dict[str, Any],
+    judge: JudgeModelRef,
+    calibrated_judges_only: bool,
 ) -> _MissingJudgements:
     """What this judge still has to judge on the entry; a judgement with an error is judged again."""
     cross_metrics = entry.get("cross_metrics")
@@ -188,7 +203,8 @@ def _missing_judgements(
     return _MissingJudgements(
         golden=golden_need,
         ai=_need(entry.get("ai_metrics", {}).get("judges"), judge),
-        pair=cross_metrics is not None
+        pair=not calibrated_judges_only
+        and cross_metrics is not None
         and not _has_judgement(  # an unusable pair is never stored, so a stored one is usable
             cross_metrics.get("pairwise"), judge
         ),
@@ -218,12 +234,15 @@ async def _judge_entry(
     set_entry: dict[str, Any],
     missing: _MissingJudgements,
     judge: JudgeModelRef,
+    with_summarization_metric: bool,
 ) -> None:
     entry_id = entry["entry_id"]
     log.debug("judging run entry", entry_id=entry_id)
     ai_summary = entry["ai_summary"].strip()
 
-    summaries_call = _judge_golden_and_ai(set_id, set_entry, ai_summary, language, missing, judge)
+    summaries_call = _judge_golden_and_ai(
+        set_id, set_entry, ai_summary, language, missing, judge, with_summarization_metric
+    )
     pair_call = (
         _pairwise(judge, set_entry["input_text"], ai_summary, set_entry["golden_summary"])
         if missing.pair
@@ -251,6 +270,7 @@ async def _judge_golden_and_ai(
     language: str,
     missing: _MissingJudgements,
     judge: JudgeModelRef,
+    with_summarization_metric: bool,
 ) -> tuple[SummaryJudgement | None, SummaryJudgement | None]:
     """Both need the set entry's key facts; an unusable extraction gives both an error judgement."""
     if not missing.summaries:
@@ -271,12 +291,19 @@ async def _judge_golden_and_ai(
 
     source_text = set_entry["input_text"]
     golden_call = (
-        judge_summary(source_text, set_entry["golden_summary"], keyfacts, language, judge)
+        judge_summary(
+            source_text,
+            set_entry["golden_summary"],
+            keyfacts,
+            language,
+            judge,
+            with_summarization_metric,
+        )
         if missing.golden is not _Need.NONE
         else _nothing()
     )
     ai_call = (
-        judge_summary(source_text, ai_summary, keyfacts, language, judge)
+        judge_summary(source_text, ai_summary, keyfacts, language, judge, with_summarization_metric)
         if missing.ai is not _Need.NONE
         else _nothing()
     )

@@ -30,7 +30,7 @@ from app.schemas.evaluation_set_api import (
     EvaluationSetListItemResponse,
 )
 from app.schemas.summary_spec import ProcessingStrategy
-from app.services.metrics.fact_level_judges import MAIN_JUDGE
+from app.services.metrics.fact_level_judges import MAIN_JUDGE, SECOND_JUDGE
 
 log = structlog.get_logger(__name__)
 
@@ -255,20 +255,51 @@ def wait_for_run(
 
 
 def run_judges(
-    client: httpx.Client, run_id: str, judge_model: str, timeout_seconds: float
+    client: httpx.Client,
+    run_id: str,
+    judge_model: str,
+    timeout_seconds: float,
+    calibrated_judges_only: bool = False,
 ) -> JudgePassMetrics:
     """POST /runs/{id}/judges and poll aggregate_metrics.judges until it finishes."""
+    request = JudgesRequest(judge_model=judge_model, calibrated_judges_only=calibrated_judges_only)
     _request_waiting_out_restart(
         client,
         "POST",
         f"{RESEARCH_API}/runs/{run_id}/judges",
         _restart_wait_deadline(),
-        json=JudgesRequest(judge_model=judge_model).model_dump(mode="json"),
+        json=request.model_dump(mode="json"),
     )
     run = _poll_run(client, run_id, timeout_seconds, _judge_pass_finished)
     if run.aggregate_metrics.judges is None:
         raise RuntimeError(f"run {run_id}: judge pass finished without a status")
     return run.aggregate_metrics.judges
+
+
+def judge_existing_runs(
+    client: httpx.Client, run_ids: list[str], judge_model: str, calibrated_judges_only: bool
+) -> None:
+    """One judge pass per run, one after another, each printed as a report row as soon as it ends."""
+    print("| run | judge | status | error |")
+    print("|---|---|---|---|")
+    for run_id in run_ids:
+        timeout_seconds = fetch_run(client, run_id).entry_count * JUDGE_TIMEOUT_SECONDS_PER_ENTRY
+        try:
+            judge_pass = run_judges(
+                client, run_id, judge_model, timeout_seconds, calibrated_judges_only
+            )
+        except TimeoutError:
+            print(f"| {run_id} | {judge_model} | timeout | |")
+            continue
+        error = "" if judge_pass.error is None else _one_line(judge_pass.error)
+        print(f"| {run_id} | {judge_model} | {judge_pass.status} | {error} |")
+
+
+def fetch_run(client: httpx.Client, run_id: str) -> EvaluationRunResponse:
+    response = _request_waiting_out_restart(
+        client, "GET", f"{RESEARCH_API}/runs/{run_id}", _restart_wait_deadline()
+    )
+    return EvaluationRunResponse.model_validate_json(response.content)
 
 
 def fetch_entries(client: httpx.Client, run_id: str) -> list[EvaluationRunEntryResponse]:
@@ -415,13 +446,29 @@ def main() -> None:
         metavar="PROVIDER:MODEL",
         help=f"run the judges after each completed run; without a value {MAIN_JUDGE.model_id()}",
     )
-    for command in (import_command, grid_command):
+    judge_command = subcommands.add_parser("judge", help="one judge pass per existing run")
+    judge_command.add_argument("--runs", nargs="+", required=True, help="evaluation run ids")
+    judge_command.add_argument(
+        "--judge",
+        default=SECOND_JUDGE.model_id(),
+        metavar="PROVIDER:MODEL",
+        help=f"default {SECOND_JUDGE.model_id()}",
+    )
+    judge_command.add_argument(
+        "--calibrated-judges-only",
+        action="store_true",
+        help="skip SummarizationMetric and the AI-vs-golden pair",
+    )
+    for command in (import_command, grid_command, judge_command):
         command.add_argument("--api-url", default="http://127.0.0.1:8000")
     args = parser.parse_args()
 
     client = authenticated_client(args.api_url, settings.auth_secret.get_secret_value())
     if args.command == "import":
         import_sets(client, args.set_files)
+        return
+    if args.command == "judge":
+        judge_existing_runs(client, args.runs, args.judge, args.calibrated_judges_only)
         return
     print_report_header()
     results = run_grid(client, args.sets, args.models, args.strategies, args.judge)

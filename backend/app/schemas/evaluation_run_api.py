@@ -36,6 +36,7 @@ class JudgePassMetrics(ApiModel):
     git_sha: str | None = None
     temperature: float | None = None
     judge_model: str | None = None
+    calibrated_judges_only: bool = False
 
 
 class EvaluationRunAggregateMetrics(ApiModel):
@@ -176,6 +177,9 @@ class EvaluationRunDeletedResponse(ApiModel):
 class JudgesRequest(ApiModel):
     judge_model: str = MAIN_JUDGE.model_id()  # provider:name
     force: bool = False
+    calibrated_judges_only: bool = (
+        False  # skip SummarizationMetric and the AI-vs-golden pair, the judges without TPR/TNR
+    )
 
 
 class JudgesQueuedResponse(ApiModel):

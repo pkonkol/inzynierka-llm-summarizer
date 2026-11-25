@@ -32,15 +32,22 @@ async def compute_cross_metrics(
 
 
 async def judge_summary(
-    source_text: str, summary: str, keyfacts: list[str], language: str, judge: JudgeModelRef
+    source_text: str,
+    summary: str,
+    keyfacts: list[str],
+    language: str,
+    judge: JudgeModelRef,
+    with_summarization_metric: bool = True,
 ) -> SummaryJudgement:
-    """Fact-level judges, coherence and SummarizationMetric on one summary with one judge model."""
+    """Fact-level judges, coherence and, unless switched off, SummarizationMetric on one summary with one judge model."""
     try:
         sentences = split_sentences(summary, language)
         fact_level, coherence, summarization_metric = await asyncio.gather(
             judge_fact_level(source_text, summary, keyfacts, language, judge),
             judge_coherence(summary, judge),
-            evaluate_summarization_metric(judge, source_text, summary),
+            evaluate_summarization_metric(judge, source_text, summary)
+            if with_summarization_metric
+            else _no_summarization_metric(),
         )
     except (
         KeyError,
@@ -54,5 +61,11 @@ async def judge_summary(
         sentences=sentences,
         fact_level=fact_level,
         coherence=coherence,
-        summarization_metric=DeepevalItem.model_validate(asdict(summarization_metric)),
+        summarization_metric=None
+        if summarization_metric is None
+        else DeepevalItem.model_validate(asdict(summarization_metric)),
     )
+
+
+async def _no_summarization_metric() -> None:
+    return None

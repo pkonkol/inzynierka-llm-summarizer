@@ -8,7 +8,13 @@ from ..core.config import settings
 from ..core.mongo import get_jobs_collection
 from ..core.rate_limit import enforce_public_rate_limit, enforce_public_web_search_limit
 from ..schemas.job_api import JobCreatedResponse, SummarizeSourceRequest
-from ..services.fact_check_runner import FactCheckNotAllowedError, start_fact_check
+from ..services.fact_check_runner import (
+    UNAVAILABLE_MESSAGE,
+    FactCheckNotAllowedError,
+    FactCheckUnavailableError,
+    require_fact_check_search_keys,
+    start_fact_check,
+)
 from .summarize import queue_summarization_job
 
 router = APIRouter(prefix="/api/v1/public", tags=["public"])
@@ -44,6 +50,13 @@ class PublicSummarizeRequest(SummarizeSourceRequest):
         return self
 
 
+def _require_fact_check_available() -> None:
+    try:
+        require_fact_check_search_keys()
+    except FactCheckUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=UNAVAILABLE_MESSAGE) from exc
+
+
 async def _enforce_fact_check_limits(request: Request) -> None:
     await enforce_public_rate_limit(request, "fact_check")
     await enforce_public_web_search_limit()
@@ -53,12 +66,15 @@ async def _enforce_fact_check_limits(request: Request) -> None:
     "/summarize",
     response_model=JobCreatedResponse,
     summary="Create a summarize job without logging in (rate limited)",
+    responses={503: {"description": "check_facts set and search API keys missing on the server"}},
 )
 async def create_public_summarize_job(
     payload: PublicSummarizeRequest,
     background_tasks: BackgroundTasks,
     request: Request,
 ) -> JobCreatedResponse:
+    if payload.check_facts:
+        _require_fact_check_available()
     # Inside the handler so a request the body validation rejects does not spend the caller's quota.
     await enforce_public_rate_limit(request, "summarize")
     if payload.check_facts:
@@ -81,7 +97,11 @@ async def create_public_summarize_job(
     "/jobs/{job_id}/fact-check",
     status_code=202,
     summary="Start a fact check of a completed public summary (daily limit)",
-    responses={404: {"description": "No public job"}, 409: {"description": "Not startable now"}},
+    responses={
+        404: {"description": "No public job"},
+        409: {"description": "Not startable now"},
+        503: {"description": "Search API keys missing on the server"},
+    },
 )
 async def request_public_fact_check(job_id: str, request: Request) -> None:
     log.debug("public fact check requested", job_id=job_id)
@@ -89,6 +109,7 @@ async def request_public_fact_check(job_id: str, request: Request) -> None:
     if job is None:
         raise HTTPException(status_code=404, detail="Nie znaleziono podsumowania.")
 
+    _require_fact_check_available()
     await _enforce_fact_check_limits(request)
     try:
         await start_fact_check(job_id)

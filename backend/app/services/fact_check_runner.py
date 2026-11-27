@@ -8,6 +8,7 @@ import structlog
 from pymongo.asynchronous.collection import AsyncCollection
 
 from ..core.background_work import spawn_tracked_task, track_background_work
+from ..core.config import settings
 from ..core.mongo import get_jobs_collection
 from ..schemas.context_expansion import ContextExpansionResult, RelatedSource
 from ..schemas.fact_check import AssessedSource, ClaimSearch, FactCheck, LlmAssessmentRequest
@@ -19,10 +20,31 @@ log = structlog.get_logger(__name__)
 
 NO_SOURCES_TEXT = "Nie znaleziono źródeł do porównania."
 FAILED_MESSAGE = "Nie udało się sprawdzić faktów. Spróbuj ponownie później."
+UNAVAILABLE_MESSAGE = (
+    "Sprawdzanie faktów jest teraz niedostępne: serwer nie ma skonfigurowanych wyszukiwarek. "
+    "Samo podsumowanie działa."
+)
 
 
 class FactCheckNotAllowedError(RuntimeError):
     """The summary is not completed yet, or its fact check is already queued, running or done."""
+
+
+class FactCheckUnavailableError(RuntimeError):
+    """The server lacks an API key that every fact check searches with."""
+
+
+def require_fact_check_search_keys() -> None:
+    """Raises FactCheckUnavailableError naming the missing keys, before any quota is spent or job queued."""
+    search_keys = {
+        "EXA_API_KEY": settings.exa_api_key,
+        "FACTCHECK_API_KEY": settings.factcheck_api_key,
+        "OPENALEX_API_KEY": settings.openalex_api_key,
+    }
+    missing_keys = [name for name, key in search_keys.items() if key is None]
+    if missing_keys:
+        log.error("fact check unavailable: search api keys missing", missing_keys=missing_keys)
+        raise FactCheckUnavailableError(f"missing {', '.join(missing_keys)}")
 
 
 def pending_fact_check(requested_at: datetime) -> FactCheck:
@@ -85,12 +107,19 @@ async def run_fact_check(job_id: str) -> None:
             duration_ms=fact_check.duration_ms,
         )
     except Exception as exc:
-        log.exception("fact check failed", error_type=type(exc).__name__)
+        log.exception("fact check failed", error_types=_leaf_error_types(exc))
         await _set_fact_check_fields(
             jobs_collection, job_id, {"status": "failed", "error": FAILED_MESSAGE}
         )
     finally:
         structlog.contextvars.unbind_contextvars("job_id")
+
+
+def _leaf_error_types(error: BaseException) -> list[str]:
+    """The TaskGroup in _search_sources wraps its failures in an ExceptionGroup."""
+    if isinstance(error, BaseExceptionGroup):
+        return [name for inner in error.exceptions for name in _leaf_error_types(inner)]
+    return [type(error).__name__]
 
 
 async def _check_facts(job: dict[str, Any], started_at: datetime) -> FactCheck:

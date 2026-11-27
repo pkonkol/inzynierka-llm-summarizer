@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
+from structlog.testing import capture_logs
 
 from app.core import rate_limit
 from app.core.config import settings
@@ -209,8 +210,21 @@ def _scope_of(limit_check: AsyncMock) -> object:
     return call.args[1] if len(call.args) > 1 else call.kwargs["scope"]
 
 
+SEARCH_KEY_FIELDS = {
+    "EXA_API_KEY": "exa_api_key",
+    "FACTCHECK_API_KEY": "factcheck_api_key",
+    "OPENALEX_API_KEY": "openalex_api_key",
+}
+
+
+def _set_search_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    for field in SEARCH_KEY_FIELDS.values():
+        monkeypatch.setattr(settings, field, SecretStr("test-key"))
+
+
 def _queued_with(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     queue = AsyncMock()
+    _set_search_keys(monkeypatch)
     monkeypatch.setattr(public_summarize, "enforce_public_rate_limit", AsyncMock())
     monkeypatch.setattr(public_summarize, "enforce_public_web_search_limit", AsyncMock())
     monkeypatch.setattr(public_summarize, "queue_summarization_job", queue)
@@ -420,6 +434,7 @@ def fact_check_endpoint(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         runs.append(job_id)
 
     ip_limit = AsyncMock()
+    _set_search_keys(monkeypatch)
     monkeypatch.setattr(public_summarize, "enforce_public_rate_limit", ip_limit)
     monkeypatch.setattr(public_summarize, "enforce_public_web_search_limit", budget_check)
     monkeypatch.setattr(fact_check_runner, "run_fact_check", run_fact_check)
@@ -584,3 +599,59 @@ async def test_fact_check_request_over_the_per_ip_limit_is_429_and_starts_nothin
     assert refused.value.status_code == 429
     assert fact_check_endpoint["jobs"].jobs["j"]["fact_check"] is None
     assert fact_check_endpoint["runs"] == []
+
+
+@pytest.mark.parametrize("missing_key", SEARCH_KEY_FIELDS)
+async def test_a_fact_check_without_a_search_key_is_503_and_starts_nothing(
+    fact_check_endpoint: dict[str, Any], monkeypatch: pytest.MonkeyPatch, missing_key: str
+) -> None:
+    fact_check_endpoint["jobs"].jobs["j"] = _stored_job()
+    monkeypatch.setattr(settings, SEARCH_KEY_FIELDS[missing_key], None)
+
+    with capture_logs() as logs, pytest.raises(HTTPException) as refused:
+        await _request_fact_check()
+
+    assert refused.value.status_code == 503
+    assert refused.value.detail == fact_check_runner.UNAVAILABLE_MESSAGE
+    assert [log["missing_keys"] for log in logs if log["log_level"] == "error"] == [[missing_key]]
+    fact_check_endpoint["ip_limit"].assert_not_awaited()
+    fact_check_endpoint["budget_check"].assert_not_awaited()
+    assert fact_check_endpoint["jobs"].jobs["j"]["fact_check"] is None
+    assert fact_check_endpoint["runs"] == []
+
+
+async def test_a_summary_with_check_facts_without_a_search_key_is_503_and_queues_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queue = _queued_with(monkeypatch)
+    ip_limit = AsyncMock()
+    monkeypatch.setattr(public_summarize, "enforce_public_rate_limit", ip_limit)
+    monkeypatch.setattr(settings, "factcheck_api_key", None)
+    payload = PublicSummarizeRequest.model_validate(
+        {"input_text": "An article to summarize.", "check_facts": True}
+    )
+
+    with pytest.raises(HTTPException) as refused:
+        await public_summarize.create_public_summarize_job(
+            payload, MagicMock(), _request("203.0.113.9")
+        )
+
+    assert refused.value.status_code == 503
+    assert refused.value.detail == fact_check_runner.UNAVAILABLE_MESSAGE
+    ip_limit.assert_not_awaited()
+    queue.assert_not_awaited()
+
+
+async def test_a_plain_summary_does_not_need_the_search_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queue = _queued_with(monkeypatch)
+    for field in SEARCH_KEY_FIELDS.values():
+        monkeypatch.setattr(settings, field, None)
+    payload = PublicSummarizeRequest.model_validate({"input_text": "An article to summarize."})
+
+    await public_summarize.create_public_summarize_job(
+        payload, MagicMock(), _request("203.0.113.9")
+    )
+
+    queue.assert_awaited_once()

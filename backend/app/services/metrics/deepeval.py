@@ -13,6 +13,7 @@ from deepeval.models import DeepEvalBaseLLM
 from deepeval.test_case import LLMTestCase, LLMTestCaseParams
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import Runnable
+from pydantic import BaseModel
 
 from ...core.config import settings
 from ...core.executors import run_geval
@@ -31,25 +32,40 @@ def _truncated(text: str) -> str:
 
 
 class _LangchainDeepEvalModel(DeepEvalBaseLLM):
-    def __init__(self, chat_model: BaseChatModel | Runnable[Any, Any], model_name: str) -> None:
+    """deepeval passes a Pydantic `schema` for every structured step; the answer then comes back as that model."""
+
+    def __init__(self, chat_model: BaseChatModel, model_name: str, json_mode: bool) -> None:
         self._chat_model = chat_model
+        self._text_model: BaseChatModel | Runnable[Any, Any] = (
+            chat_model.bind(response_format={"type": "json_object"}) if json_mode else chat_model
+        )
         self._model_name = model_name
 
-    def load_model(self) -> BaseChatModel | Runnable[Any, Any]:
+    def load_model(self) -> BaseChatModel:
         return self._chat_model
 
-    def generate(self, prompt: str) -> str:
-        log.debug("deepeval judge model generate", model=self._model_name)
-        response = self._chat_model.invoke(prompt)
+    def generate(self, prompt: str, schema: type[BaseModel] | None = None) -> str | BaseModel:
+        log.debug(
+            "deepeval judge model generate", model=self._model_name, schema=_schema_name(schema)
+        )
+        if schema is not None:
+            return self._structured(schema).invoke(prompt)
+        response = self._text_model.invoke(prompt)
         text = extract_text_from_content(response.content)
         log.debug(
             "deepeval judge model response", model=self._model_name, response=_truncated(text)
         )
         return text
 
-    async def a_generate(self, prompt: str) -> str:
-        log.debug("deepeval judge model a_generate", model=self._model_name)
-        response = await self._chat_model.ainvoke(prompt)
+    async def a_generate(
+        self, prompt: str, schema: type[BaseModel] | None = None
+    ) -> str | BaseModel:
+        log.debug(
+            "deepeval judge model a_generate", model=self._model_name, schema=_schema_name(schema)
+        )
+        if schema is not None:
+            return await self._structured(schema).ainvoke(prompt)
+        response = await self._text_model.ainvoke(prompt)
         text = extract_text_from_content(response.content)
         log.debug(
             "deepeval judge model response", model=self._model_name, response=_truncated(text)
@@ -58,6 +74,13 @@ class _LangchainDeepEvalModel(DeepEvalBaseLLM):
 
     def get_model_name(self) -> str:
         return self._model_name
+
+    def _structured(self, schema: type[BaseModel]) -> Runnable[Any, Any]:
+        return self._chat_model.with_structured_output(schema, method="json_schema")
+
+
+def _schema_name(schema: type[BaseModel] | None) -> str | None:
+    return schema.__name__ if schema is not None else None
 
 
 @dataclass(slots=True)
@@ -89,9 +112,9 @@ def _build_deepeval_model(judge: JudgeModelRef) -> DeepEvalBaseLLM:
 
     log.info("building deepeval judge model", provider=judge.provider, model=judge.name)
     chat_model = build_llm(judge.provider, judge.name)
-    if judge.provider.lower() == "openrouter":
-        chat_model = chat_model.bind(response_format={"type": "json_object"})
-    return _LangchainDeepEvalModel(chat_model, judge.name)
+    return _LangchainDeepEvalModel(
+        chat_model, judge.name, json_mode=judge.provider.lower() == "openrouter"
+    )
 
 
 _judge_models: dict[str, DeepEvalBaseLLM] = {}

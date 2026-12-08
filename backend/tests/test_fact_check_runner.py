@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pydantic import BaseModel
+from structlog.testing import capture_logs
 
 from app.schemas import fact_check as fact_check_schemas
 from app.schemas.context_expansion import (
@@ -600,3 +601,33 @@ async def test_start_refuses_a_job_whose_summary_is_not_completed(
 
     assert jobs.job["fact_check"] is None
     assert start_harness.runs == []
+
+
+# Measured 2026-11-24 from deepseek-v4.1-flash via OpenRouter: the planned queries arrive wrapped in an extra key.
+WRAPPED_QUERIES_OUTPUT = (
+    '{"queries": {"web": ["replication crisis second language research"], '
+    '"discussions": ["replication crisis linguistics"], '
+    '"science": ["second language acquisition replication studies"]}}'
+)
+
+
+async def test_a_failure_inside_the_parallel_searches_is_logged_by_its_own_type(
+    jobs_collection: AsyncMock,
+    assess: AsyncMock,
+    claim_search: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _search_returning(
+        monkeypatch,
+        side_effect=LlmOutputError(
+            "[context_expansion] model returned unparseable queries response",
+            raw_output=WRAPPED_QUERIES_OUTPUT,
+        ),
+    )
+
+    with capture_logs() as logs:
+        await fact_check_runner.run_fact_check("j")
+
+    [failure] = [log for log in logs if log["event"] == "fact check failed"]
+    assert failure["error_types"] == ["LlmOutputError"]
+    assert _fact_check_state(jobs_collection)["status"] == "failed"

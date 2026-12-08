@@ -475,6 +475,9 @@
               }
             }
           },
+          "503": {
+            "description": "check_facts set and search API keys missing on the server"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -520,6 +523,9 @@
           },
           "409": {
             "description": "Not startable now"
+          },
+          "503": {
+            "description": "Search API keys missing on the server"
           },
           "422": {
             "description": "Validation Error",

@@ -1,4 +1,5 @@
 import type { SourceKeyfacts, SummaryJudgement } from "../../types/api.generated";
+import { formatCount, judgementCounts } from "../../utils/judgeCounts";
 import { DeepevalItems } from "../DeepevalItems";
 import { SectionHeading } from "../ui/PageShell";
 
@@ -26,9 +27,17 @@ export function SummaryVerdicts({
     ]),
   );
   const keyfactMatches = judgement.fact_level?.alignment.keyfacts ?? [];
+  const counts = judgementCounts(judgement);
 
   return (
     <div className="grid gap-4 text-caption">
+      {counts ? (
+        <p>
+          wierność {formatCount(counts.faithfulSentences)} · pokrycie{" "}
+          {formatCount(counts.presentKeyfacts)} · zwięzłość{" "}
+          {formatCount(counts.sentencesWithNewKeyfact)}
+        </p>
+      ) : null}
       <div className="grid gap-1">
         <SectionHeading>Zdania</SectionHeading>
         <ol className="grid gap-1">

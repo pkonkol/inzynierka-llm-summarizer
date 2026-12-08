@@ -16,8 +16,16 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useListPolling } from "../hooks/useListPolling";
 import { useReloadableResource } from "../hooks/useReloadableResource";
 import { useWorkFinished } from "../hooks/useWorkFinished";
-import type { EvaluationRunResponse } from "../types/api.generated";
+import type { EvaluationRunEntryResponse, EvaluationRunResponse } from "../types/api.generated";
+import { downloadText } from "../utils/download";
 import { formatDateMinute } from "../utils/format";
+import {
+  type Count,
+  type CountKey,
+  entryCounts,
+  type JudgementCounts,
+  runCounts,
+} from "../utils/judgeCounts";
 import { evaluationSetPath } from "../utils/routing";
 import {
   FUNCTION_LABELS,
@@ -25,6 +33,48 @@ import {
   OUTPUT_FORMAT_LABELS,
   STANCE_LABELS,
 } from "../utils/summarySpecLabels";
+
+const CSV_COUNTS: { key: CountKey; header: string }[] = [
+  { key: "faithfulSentences", header: "wierne zdania" },
+  { key: "presentKeyfacts", header: "obecne keyfacty" },
+  { key: "sentencesWithNewKeyfact", header: "zdania z nowym keyfactem" },
+  { key: "coherent", header: "spójne" },
+];
+
+function csvCountCells(counts: JudgementCounts): string[] {
+  return CSV_COUNTS.flatMap(({ key }) => {
+    const { passed, total }: Count = counts[key];
+    return [String(passed), String(total)];
+  });
+}
+
+/** One row per judged summary with k and n of every yes/no check, then the run totals; semicolons so a Polish spreadsheet splits the columns. */
+function judgeCountsCsv(entries: EvaluationRunEntryResponse[], judgeModel: string): string {
+  const quote = (text: string) => `"${text.replaceAll('"', '""')}"`;
+  const header = [
+    "wpis",
+    "tytuł",
+    "streszczenie",
+    ...CSV_COUNTS.flatMap(({ header }) => [`${header} k`, `${header} n`]),
+  ];
+  const rows = entries.flatMap((entry) => {
+    const sides = entryCounts(entry, judgeModel);
+    return (["golden", "ai"] as const).flatMap((side) => {
+      const counts = sides[side];
+      if (counts === null) return [];
+      return [[entry.entry_id, quote(entry.title), side, ...csvCountCells(counts)]];
+    });
+  });
+  const totals = runCounts(entries, judgeModel);
+  const totalRows = (["golden", "ai"] as const).map((side) => [
+    "suma",
+    "",
+    side,
+    ...csvCountCells(totals[side]),
+  ]);
+
+  return [header, ...rows, ...totalRows].map((row) => row.join(";")).join("\n");
+}
 
 interface EntryProgress {
   completedEntryCount: number;
@@ -276,12 +326,26 @@ export function EvaluationRunPage({ runId }: EvaluationRunPageProps) {
           <div aria-live="polite">{runSummary}</div>
         </div>
 
-        {judgeAggregate ? (
+        {judgeAggregate && run && entries ? (
           <PageSection title={`Wyniki sędziego ${judgeModel}`}>
-            <RunJudgeAggregate
-              aggregate={judgeAggregate}
-              calibration={run?.judge_calibration[judgeModel]}
-            />
+            <div className="grid justify-items-start gap-4">
+              <RunJudgeAggregate
+                aggregate={judgeAggregate}
+                counts={runCounts(entries, judgeModel)}
+                calibration={run.judge_calibration[judgeModel]}
+              />
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  downloadText(
+                    `${run.evaluation_set_name}__${run.model_name.replace("/", "_")}.csv`,
+                    judgeCountsCsv(entries, judgeModel),
+                  )
+                }
+              >
+                Pobierz CSV
+              </Button>
+            </div>
           </PageSection>
         ) : null}
 

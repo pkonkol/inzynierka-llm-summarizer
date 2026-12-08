@@ -1,6 +1,8 @@
 import type {
   CalibrationLabels,
   CalibrationSampleResponse,
+  DisagreementsResponse,
+  DisagreementVerdict,
   KeyfactsApproval,
   PairVerdict,
   SummaryLabels,
@@ -38,6 +40,18 @@ export const savePairVerdict = (
   verdict: PairVerdict,
 ): Promise<CalibrationLabels> =>
   request<CalibrationLabels>(`${CALIBRATION_API}/pairs/${sourceId}`, {
+    method: "PUT",
+    body: JSON.stringify(verdict),
+  });
+
+export const getDisagreements = (): Promise<DisagreementsResponse> =>
+  request<DisagreementsResponse>(`${CALIBRATION_API}/disagreements`);
+
+export const saveDisagreementVerdict = (
+  itemId: string,
+  verdict: DisagreementVerdict,
+): Promise<CalibrationLabels> =>
+  request<CalibrationLabels>(`${CALIBRATION_API}/disagreements/${encodeURIComponent(itemId)}`, {
     method: "PUT",
     body: JSON.stringify(verdict),
   });

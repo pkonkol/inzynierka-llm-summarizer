@@ -28,6 +28,7 @@ export const EVALUATION_IMPORT_PATH = `${EVALUATION_SETS_PATH}/import`;
 const CONTEXT_EXPANSION_DEV_PATH = `${ADMIN_PREFIX}/dev/context-expansion`;
 // Dev server only: matchRoute ignores it in a production build.
 export const CALIBRATION_DEV_PATH = `${ADMIN_PREFIX}/dev/calibration`;
+export const CALIBRATION_DISAGREEMENTS_DEV_PATH = `${CALIBRATION_DEV_PATH}/disagreements`;
 
 export const jobPath = (jobId: string) => `${SUMMARIES_ALL_PATH}/${jobId}`;
 export const evaluationSetPath = (setId: string) => `${EVALUATION_SETS_PATH}/${setId}`;
@@ -48,7 +49,8 @@ export type AdminRoute =
   | { tab: "set"; setId: string }
   | { tab: "run"; runId: string }
   | { tab: "contextExpansionDev"; runId: string }
-  | { tab: "calibrationDev" };
+  | { tab: "calibrationDev" }
+  | { tab: "calibrationDisagreementsDev" };
 
 export type Route = AdminRoute | { tab: "public" } | { tab: "login" };
 
@@ -74,6 +76,9 @@ export function matchRoute(pathname: string): Route {
   if (pathname === EVALUATION_IMPORT_PATH) return { tab: "import" };
 
   if (import.meta.env.DEV && pathname === CALIBRATION_DEV_PATH) return { tab: "calibrationDev" };
+  if (import.meta.env.DEV && pathname === CALIBRATION_DISAGREEMENTS_DEV_PATH) {
+    return { tab: "calibrationDisagreementsDev" };
+  }
 
   const contextExpansionRunId = pathname.match(CONTEXT_EXPANSION_DEV_PATTERN)?.[1];
   if (contextExpansionRunId) return { tab: "contextExpansionDev", runId: contextExpansionRunId };

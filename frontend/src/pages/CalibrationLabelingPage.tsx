@@ -10,15 +10,18 @@ import { errorText } from "../api/client";
 import { KeyfactChecklist, KeyfactEditor } from "../components/calibration/KeyfactChecklist";
 import type { Choice } from "../components/calibration/LabelChoice";
 import { LabelChoice } from "../components/calibration/LabelChoice";
+import { LabelingBlock } from "../components/calibration/LabelingBlock";
 import { PairVerdict } from "../components/calibration/PairVerdict";
 import { type SentenceDraft, SentenceLabelRow } from "../components/calibration/SentenceLabelRow";
+import { SourceText } from "../components/calibration/SourceText";
+import { SummaryText } from "../components/calibration/SummaryText";
 import { TprTnrLegend } from "../components/calibration/TprTnrLegend";
 import { useFlash } from "../components/FlashProvider";
 import { Alert } from "../components/ui/Alert";
 import { Button } from "../components/ui/Button";
 import { cn } from "../components/ui/cn";
 import { Select } from "../components/ui/Field";
-import { PageSection, PageShell, SPLIT_COLUMNS, STICKY_COLUMN } from "../components/ui/PageShell";
+import { PageSection, PageShell } from "../components/ui/PageShell";
 import { Panel } from "../components/ui/Panel";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useReloadableResource } from "../hooks/useReloadableResource";
@@ -102,43 +105,6 @@ type SummaryLabelerProps = {
   saved: SummaryLabels | undefined;
   onSave: (labels: SummaryLabels) => void;
 };
-
-function SummaryText({ sentences }: { sentences: string[] }) {
-  return (
-    <p className="max-w-prose leading-relaxed">
-      {sentences.map((sentence, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: sentences of a summary never reorder, and the labels address them by this index.
-        <span key={index}>
-          <span className="text-mute">[{index}]</span> {sentence}{" "}
-        </span>
-      ))}
-    </p>
-  );
-}
-
-function SourceText({ text }: { text: string }) {
-  return <p className="max-w-prose whitespace-pre-wrap leading-relaxed">{text}</p>;
-}
-
-// Reference text on the left stays in view while the choices on the right scroll past it.
-function LabelingBlock({
-  title,
-  reference,
-  children,
-}: {
-  title: string;
-  reference: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <PageSection title={title}>
-      <div className={cn("grid gap-6", SPLIT_COLUMNS)}>
-        <Panel className={cn("bg-surface-soft", STICKY_COLUMN)}>{reference}</Panel>
-        <div className="min-w-0">{children}</div>
-      </div>
-    </PageSection>
-  );
-}
 
 function SummaryLabeler({
   name,

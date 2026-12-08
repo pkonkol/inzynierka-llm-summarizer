@@ -2,12 +2,14 @@
 
 import itertools
 import json
+import sys
 from pathlib import Path
 
 import httpx
 import pytest
 
 from app.schemas.evaluation_set_api import EvaluationSetEntryImport, EvaluationSetImportRequest
+from app.services.metrics.fact_level_judges import SECOND_JUDGE
 from calibration import run_grid
 from calibration.run_grid import (
     GridCellResult,
@@ -16,6 +18,7 @@ from calibration.run_grid import (
     find_set,
     import_sets,
     print_failures,
+    run_judges,
     wait_for_run,
 )
 
@@ -31,6 +34,7 @@ class FakeBackend:
         self.requests: list[tuple[str, str]] = []
         self.imported: list[dict] = []
         self.run_requests: list[dict] = []
+        self.judge_requests: list[tuple[str, dict]] = []  # (run id, body) of every POST /judges
         self.polls: dict[str, int] = {}
         self.run_finishes = True
         self.stuck_runs: set[str] = set()
@@ -76,6 +80,7 @@ class FakeBackend:
                 },
             )
         if path.endswith("/judges"):
+            self.judge_requests.append((path.split("/")[-2], json.loads(request.content)))
             return httpx.Response(200, json={"status": "queued", "run_id": path.split("/")[-2]})
         if path.endswith("/entries") and self.unreachable_entry_reads:
             self.unreachable_entry_reads -= 1
@@ -427,6 +432,89 @@ def test_starting_a_run_survives_a_cold_start(backend: FakeBackend) -> None:
 
     assert [result.status for result in results] == ["completed"]
     assert len(backend.run_requests) == 3
+
+
+def _run_judge_command(monkeypatch: pytest.MonkeyPatch, *arguments: str) -> None:
+    monkeypatch.setattr(sys, "argv", ["run_grid", "judge", *arguments, "--api-url", API_URL])
+    run_grid.main()
+
+
+def test_run_judges_sends_calibrated_judges_only_in_the_request_body(backend: FakeBackend) -> None:
+    client = authenticated_client(API_URL, "secret")
+    backend.polls["run-9"] = 0
+
+    run_judges(client, "run-9", _JUDGE, 30, calibrated_judges_only=True)
+
+    assert backend.judge_requests == [
+        ("run-9", {"judge_model": _JUDGE, "force": False, "calibrated_judges_only": True})
+    ]
+
+
+def test_run_judges_asks_for_all_judges_by_default(backend: FakeBackend) -> None:
+    client = authenticated_client(API_URL, "secret")
+    backend.polls["run-9"] = 0
+
+    run_judges(client, "run-9", _JUDGE, 30)
+
+    assert [body["calibrated_judges_only"] for _run_id, body in backend.judge_requests] == [False]
+
+
+def test_judge_subcommand_judges_the_given_runs_one_after_another(
+    backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend.polls.update({"r1": 0, "r2": 0})
+
+    _run_judge_command(monkeypatch, "--runs", "r1", "r2", "--judge", _JUDGE)
+
+    assert [run_id for run_id, _body in backend.judge_requests] == ["r1", "r2"]
+    run_traffic = [
+        (method, path.split("/")[-2] if path.endswith("/judges") else path.split("/")[-1])
+        for method, path in backend.requests
+        if "/runs/" in path and not path.endswith("/entries")
+    ]
+    first_post = run_traffic.index(("POST", "r1"))
+    second_post = run_traffic.index(("POST", "r2"))
+    assert ("GET", "r1") in run_traffic[first_post:second_post]
+
+
+def test_judge_subcommand_defaults_to_the_second_judge_with_all_judges_on(
+    backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend.polls["r1"] = 0
+
+    _run_judge_command(monkeypatch, "--runs", "r1")
+
+    assert backend.judge_requests == [
+        (
+            "r1",
+            {
+                "judge_model": SECOND_JUDGE.model_id(),
+                "force": False,
+                "calibrated_judges_only": False,
+            },
+        )
+    ]
+
+
+def test_judge_subcommand_passes_the_calibrated_judges_only_flag_on(
+    backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend.polls["r1"] = 0
+
+    _run_judge_command(monkeypatch, "--runs", "r1", "--calibrated-judges-only")
+
+    assert [body["calibrated_judges_only"] for _run_id, body in backend.judge_requests] == [True]
+
+
+def test_judge_subcommand_creates_no_run_and_imports_no_set(
+    backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend.polls["r1"] = 0
+
+    _run_judge_command(monkeypatch, "--runs", "r1")
+
+    assert backend.run_requests == []
+    assert backend.imported == []
 
 
 def test_failures_list_a_failed_judge_pass_without_an_error(

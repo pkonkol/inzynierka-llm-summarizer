@@ -5,6 +5,7 @@ import { AdminGate } from "./components/AdminGate";
 import { NavDock } from "./components/NavDock";
 import { useBackgroundWorkKeepalive } from "./hooks/useBackgroundWorkKeepalive";
 import { useIsLoggedIn } from "./hooks/useIsLoggedIn";
+import { CalibrationDisagreementsPage } from "./pages/CalibrationDisagreementsPage";
 import { CalibrationLabelingPage } from "./pages/CalibrationLabelingPage";
 import { ContextExpansionDevPage } from "./pages/ContextExpansionDevPage";
 import { DesignPage } from "./pages/DesignPage";
@@ -41,6 +42,8 @@ function CurrentPage({ route }: { route: Route }) {
       return <ContextExpansionDevPage runId={route.runId} />;
     case "calibrationDev":
       return <CalibrationLabelingPage />;
+    case "calibrationDisagreementsDev":
+      return <CalibrationDisagreementsPage />;
   }
 }
 

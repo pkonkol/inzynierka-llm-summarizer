@@ -26,6 +26,7 @@ from ..core.mongo import (
     get_jobs_collection,
     stale_work_cutoff,
 )
+from ..schemas.evaluation_run_api import JudgePassMetrics
 from .evaluation_run_metrics import run_judge_pass
 from .evaluation_runner import run_evaluation_batch
 from .evaluation_set_metrics import run_golden_metrics_pass
@@ -83,12 +84,13 @@ async def claim_evaluation_run_for_resume(
     return result.modified_count == 1
 
 
-def judge_pass_provenance(judge_model: str) -> dict[str, Any]:
-    """What a judge pass records about the code, settings and judge it scored with."""
+def judge_pass_provenance(judge_model: str, calibrated_judges_only: bool) -> dict[str, Any]:
+    """What a judge pass records about the code, settings and judges it scored with."""
     return {
         "git_sha": settings.git_sha,
         "temperature": settings.llm_temperature,
         "judge_model": judge_model,
+        "calibrated_judges_only": calibrated_judges_only,
     }
 
 
@@ -124,7 +126,9 @@ async def claim_golden_metrics_pass_for_queue(set_id: ObjectId) -> bool:
     return result.modified_count == 1
 
 
-async def claim_judge_pass_for_queue(run_id: ObjectId, judge_model: str) -> bool:
+async def claim_judge_pass_for_queue(
+    run_id: ObjectId, judge_model: str, calibrated_judges_only: bool = False
+) -> bool:
     """Takes the judge pass of a finished run for POST .../judges. False means it is not claimable.
 
     Atomic for the same reason as the golden-metrics claim: two clicks must not start two passes
@@ -150,7 +154,7 @@ async def claim_judge_pass_for_queue(run_id: ObjectId, judge_model: str) -> bool
                     "status": "pending",
                     "heartbeat_at": datetime.now(UTC),
                     "resume_attempts": 0,
-                    **judge_pass_provenance(judge_model),
+                    **judge_pass_provenance(judge_model, calibrated_judges_only),
                 }
             }
         },
@@ -216,8 +220,17 @@ async def _resume_resumable_work() -> None:
                 "$inc": {"aggregate_metrics.judges.resume_attempts": 1},
             },
         )
-        judge_model = run["aggregate_metrics"]["judges"]["judge_model"]
-        spawn_tracked_task(run_judge_pass(str(run["_id"]), judge_model), kind="judge_pass")
+        judge_pass = JudgePassMetrics.model_validate(run["aggregate_metrics"]["judges"])
+        if judge_pass.judge_model is None:
+            raise RuntimeError(f"run {run['_id']}: claimed judge pass without a judge model")
+        spawn_tracked_task(
+            run_judge_pass(
+                str(run["_id"]),
+                judge_pass.judge_model,
+                calibrated_judges_only=judge_pass.calibrated_judges_only,
+            ),
+            kind="judge_pass",
+        )
         resumed_judge_passes += 1
 
     log.info(

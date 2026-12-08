@@ -257,11 +257,21 @@ async def judge_run(
             status_code=409, detail="Evaluation run must be finished before running the judges"
         )
 
-    if not await claim_judge_pass_for_queue(ObjectId(run_id), judge_model):
+    if not await claim_judge_pass_for_queue(
+        ObjectId(run_id), judge_model, request.calibrated_judges_only
+    ):
         raise HTTPException(status_code=409, detail="A judge pass is already running for this run")
 
-    background_tasks.add_task(run_judge_pass, run_id, judge_model, request.force)
-    log.info("judge pass requested", run_id=run_id, judge_model=judge_model, force=request.force)
+    background_tasks.add_task(
+        run_judge_pass, run_id, judge_model, request.force, request.calibrated_judges_only
+    )
+    log.info(
+        "judge pass requested",
+        run_id=run_id,
+        judge_model=judge_model,
+        force=request.force,
+        calibrated_judges_only=request.calibrated_judges_only,
+    )
 
     return JudgesQueuedResponse(status="queued", run_id=run_id, judge_model=judge_model)
 

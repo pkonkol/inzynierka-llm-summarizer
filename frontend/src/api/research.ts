@@ -89,7 +89,11 @@ export const getEvaluationRunEntries = (runId: string): Promise<EvaluationRunEnt
 export const runJudges = (runId: string, judgeModel: string): Promise<JudgesQueuedResponse> =>
   request<JudgesQueuedResponse>(`/api/v1/research/runs/${runId}/judges`, {
     method: "POST",
-    body: JSON.stringify({ judge_model: judgeModel, force: false } satisfies JudgesRequest),
+    body: JSON.stringify({
+      judge_model: judgeModel,
+      force: false,
+      calibrated_judges_only: false,
+    } satisfies JudgesRequest),
   });
 
 export const deleteEvaluationRun = (runId: string): Promise<EvaluationRunDeletedResponse> =>

@@ -107,6 +107,7 @@ class Settings(BaseSettings):
         ],
         "ollama": [
             "qwen3.8:27b",
+            "qwen3.8:27b-thinking",
             "qwen3.5:0.8b",
             "qwen3.5:2b",
             "qwen3.5:4b",

@@ -201,6 +201,12 @@ e3-judge *args:
 e3-compare-judges *args:
     uv run python -m calibration.compare_judges {{args}}
 
+# E3: results per model and set with n and 95% intervals from one judge → e3_results.md and e3_results.csv
+[group('e3')]
+[working-directory('backend')]
+e3-results *args:
+    uv run python -m calibration.e3_results {{args}}
+
 # E3: Claude Opus reference summaries through `claude -p` (generate, resumable), then evaluation set files (build-sets)
 [group('e3')]
 [working-directory('backend')]

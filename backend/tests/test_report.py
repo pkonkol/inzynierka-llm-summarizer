@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from app.core.config import Settings
 from app.schemas.calibration_api import (
     CalibrationLabels,
     CalibrationSample,
@@ -38,6 +39,7 @@ from calibration.report import (
     _item_atoms,
     _Truth,
     degree_curve,
+    model_family,
     true_positive_and_negative_rates,
     write_report,
 )
@@ -200,6 +202,70 @@ def test_rv6_unusable_answer_is_wrong_on_repetition_too() -> None:
 
     assert atoms["no repetition"].label is False
     assert atoms["no repetition"].prediction is True
+
+
+# ---------------------------------------------------------------- model family of a judge or generator
+
+
+@pytest.mark.parametrize(
+    ("model_id", "expected_family"),
+    [
+        ("openrouter:deepseek/deepseek-v4.1-flash-1017", "deepseek"),
+        ("openrouter:qwen/qwen3.8-flash", "qwen"),
+        ("openrouter:z-ai/glm-5.3-flash", "z-ai"),
+        ("openrouter:openai/gpt-oss-120b", "openai"),
+        ("openrouter:google/gemma-4-26b-a4b-it", "google"),
+        ("gemini:gemma-4-31b-it", "google"),
+        ("gemini:gemini-4-hydrogen", "google"),
+        ("claude-code:claude-opus-5-5", "claude-code"),
+    ],
+)
+def test_model_family_of_a_hosted_model_is_its_vendor(model_id: str, expected_family: str) -> None:
+    assert model_family(model_id) == expected_family
+
+
+@pytest.mark.parametrize(
+    ("model_id", "expected_family"),
+    [
+        ("ollama:gemma4:26b", "google"),
+        ("ollama:gemma4:26b-thinking", "google"),
+        ("ollama:gemma4:e2b", "google"),
+        ("ollama:qwen3.5:0.8b", "qwen"),
+        ("ollama:qwen3.8:27b-thinking", "qwen"),
+        ("ollama:gpt-oss:20b", "openai"),
+        ("ollama:muse-glimmer:30b", "meta"),
+        ("ollama:mimo-v2.6:9b", "xiaomi"),
+    ],
+)
+def test_model_family_of_an_ollama_tag_comes_from_the_start_of_the_tag(
+    model_id: str, expected_family: str
+) -> None:
+    assert model_family(model_id) == expected_family
+
+
+@pytest.mark.parametrize(
+    ("ollama_model_id", "hosted_model_id"),
+    [
+        ("ollama:gemma4:26b", "gemini:gemma-4-31b-it"),
+        ("ollama:gemma4:26b", "openrouter:google/gemma-4-26b-a4b-it"),
+        ("ollama:gpt-oss:20b", "openrouter:openai/gpt-oss-120b"),
+        ("ollama:qwen3.8:27b-thinking", "openrouter:qwen/qwen3.8-flash"),
+    ],
+)
+def test_ollama_model_and_its_hosted_sibling_are_the_same_family(
+    ollama_model_id: str, hosted_model_id: str
+) -> None:
+    assert model_family(ollama_model_id) == model_family(hosted_model_id)
+
+
+def test_model_family_of_an_unknown_ollama_tag_is_an_error() -> None:
+    with pytest.raises(ValueError, match="no family known for the Ollama tag"):
+        model_family("ollama:unknown-model:7b")
+
+
+@pytest.mark.parametrize("tag", Settings.model_fields["supported_models"].default["ollama"])
+def test_every_ollama_tag_in_the_catalogue_has_a_model_family(tag: str) -> None:
+    assert model_family(f"ollama:{tag}")
 
 
 # ---------------------------------------------------------------- confidence intervals of the rates

@@ -90,12 +90,36 @@ class _Atom:
     source_id: str
 
 
+VENDOR_BY_OLLAMA_TAG_PREFIX = {
+    "gemma": "google",
+    "qwen": "qwen",
+    "gpt-oss": "openai",
+    "muse": "meta",
+    "mimo": "xiaomi",
+}
+
+
 def model_family(model_id: str) -> str:
-    """`openrouter:deepseek/…` → deepseek; Gemini API models are Google's."""
+    """The vendor that trained the model; summaries of the judge's own vendor form the "same family" subset.
+
+    `openrouter:deepseek/…` → deepseek; Gemini API models are Google's; Ollama tags by their name prefix;
+    other providers without a vendor path (`claude-code:…`) are their own family.
+    """
     provider, name = model_id.split(":", 1)
     if provider == "gemini":
         return "google"
+    if provider == "ollama":
+        return _ollama_family(name)
     return name.split("/")[0] if "/" in name else provider
+
+
+def _ollama_family(tag: str) -> str:
+    for prefix, family in VENDOR_BY_OLLAMA_TAG_PREFIX.items():
+        if tag.startswith(prefix):
+            return family
+    raise ValueError(
+        f"no family known for the Ollama tag {tag!r}; add its prefix to VENDOR_BY_OLLAMA_TAG_PREFIX"
+    )
 
 
 @dataclass(frozen=True, slots=True)

@@ -500,6 +500,69 @@ def test_a_reference_is_counted_once_per_set_entry_however_many_runs_share_it() 
     assert _only(rows, MODEL_A, "faithfulness").n == 4
 
 
+def test_a_reference_counts_even_when_the_generator_failed_on_its_entry() -> None:
+    entries = [
+        _entry(
+            "e1",
+            [_judgement()],
+            ai_summary="a b c",
+            golden_summary="a b c d",
+            golden_judges=[_judgement(faithfulness=0.4)],
+        ),
+        _entry(
+            "e2",
+            ai_summary=None,
+            golden_summary="a b",
+            golden_judges=[_judgement(faithfulness=0.8)],
+        ),
+    ]
+
+    rows = result_rows([_run(entries)], JUDGE)
+
+    assert _only(rows, MODEL_A, "words").n == 1
+    assert _only(rows, MODEL_A, "faithfulness").n == 1
+    assert _only(rows, HUMAN_LABEL, "words").n == 2
+    assert _only(rows, HUMAN_LABEL, "words").mean == pytest.approx(3.0)
+    assert _only(rows, HUMAN_LABEL, "faithfulness").n == 2
+    assert _only(rows, HUMAN_LABEL, "faithfulness").mean == pytest.approx(0.6)
+
+
+def test_a_reference_failed_in_one_run_is_counted_once_via_the_run_that_succeeded() -> None:
+    failed = _entry(
+        "e1", ai_summary=None, golden_judges=[_judgement(faithfulness=0.2)], golden_summary="a b"
+    )
+    succeeded = _entry(
+        "e1",
+        [_judgement()],
+        golden_judges=[_judgement(faithfulness=0.2)],
+        golden_summary="a b",
+    )
+    runs = [
+        _run([failed], model=MODEL_A, run_id="run-1"),
+        _run([succeeded], model=MODEL_B, run_id="run-2"),
+    ]
+
+    rows = result_rows(runs, JUDGE)
+
+    assert _only(rows, HUMAN_LABEL, "faithfulness").n == 1
+    assert _only(rows, HUMAN_LABEL, "words").n == 1
+
+
+def test_a_reference_of_an_entry_that_failed_in_every_run_still_counts_once() -> None:
+    def failed_entry() -> EvaluationRunEntryResponse:
+        return _entry("e1", ai_summary=None, golden_judges=[_judgement(faithfulness=0.5)])
+
+    runs = [
+        _run([failed_entry()], model=MODEL_A, run_id="run-1"),
+        _run([failed_entry()], model=MODEL_B, run_id="run-2"),
+    ]
+
+    rows = result_rows(runs, JUDGE)
+
+    assert _only(rows, HUMAN_LABEL, "faithfulness").n == 1
+    assert _only(rows, HUMAN_LABEL, "words").n == 1
+
+
 def test_the_same_entry_id_in_two_sets_gives_two_references() -> None:
     runs = [
         _run(

@@ -68,9 +68,7 @@ def result_rows(runs: list[RunWithEntries], judge_model: str) -> list[ResultRow]
         report_set = set_name.removeprefix(OPUS_SET_PREFIX)
         golden_label = OPUS_GOLDEN if is_opus_set else HUMAN_GOLDEN
         for entry in run_with_entries.entries:
-            if entry.ai_summary is None:
-                continue
-            if not is_opus_set:
+            if not is_opus_set and entry.ai_summary is not None:
                 model = run_model(run_with_entries.run)
                 _add_ai_values(values, report_set, model, entry, entry.ai_summary, judge_model)
             is_new_golden = (set_name, entry.entry_id) not in golden_seen

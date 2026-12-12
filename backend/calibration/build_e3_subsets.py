@@ -178,6 +178,19 @@ def read_set(path: Path) -> EvaluationSetImportRequest:
     return EvaluationSetImportRequest.model_validate_json(path.read_text("utf-8"))
 
 
+def reference_outgrows_source(input_text: str, golden_summary: str) -> bool:
+    """A reference longer than half its source summarises more than the source holds: the source is a fragment."""
+    return len(golden_summary.split()) > len(input_text.split()) / 2
+
+
+def _warn_about_fragment_sources(name: str, entries: list[EvaluationSetEntryImport]) -> None:
+    for entry in entries:
+        if entry.golden_summary is not None and reference_outgrows_source(
+            entry.input_text, entry.golden_summary
+        ):
+            log.warning("reference longer than half its source", set=name, url=entry.url)
+
+
 def _assert_clean(name: str, entries: list[EvaluationSetEntryImport], excluded: set[str]) -> None:
     texts = [entry.input_text for entry in entries]
     if len(entries) != SUBSET_SIZE:
@@ -255,6 +268,7 @@ def main() -> None:
 
     for name, entries in subsets.items():
         _assert_clean(name, entries, excluded)
+        _warn_about_fragment_sources(name, entries)
         _print_composition(name, name, entries)
         _print_composition(f"{name} smoke", name, smoke_subsets[name])
     if args.dry_run:

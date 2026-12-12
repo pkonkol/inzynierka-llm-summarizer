@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from app.schemas.evaluation_set_api import EvaluationSetEntryImport, EvaluationSetImportRequest
+from calibration import build_e3_subsets
 from calibration.build_e3_subsets import (
     PSC_ANNOTATORS,
     PSC_CELLS,
@@ -195,3 +196,37 @@ def test_smoke_cut_of_the_wrong_size_raises() -> None:
 
     with pytest.raises(ValueError, match="6 entries, expected 12"):
         smoke_subset("gumsum", entries)
+
+
+def _words(count: int) -> str:
+    return " ".join(["word"] * count)
+
+
+@pytest.mark.parametrize(
+    ("source_words", "reference_words", "outgrows"),
+    [
+        (51, 159, True),
+        (100, 51, True),
+        (100, 50, False),
+        (100, 10, False),
+        (51, 26, True),
+        (51, 25, False),
+    ],
+)
+def test_a_reference_outgrows_its_source_only_above_half_the_source_words(
+    source_words: int, reference_words: int, outgrows: bool
+) -> None:
+    result = build_e3_subsets.reference_outgrows_source(
+        _words(source_words), _words(reference_words)
+    )
+
+    assert result is outgrows
+
+
+def test_reference_outgrowing_counts_words_split_on_any_whitespace() -> None:
+    source = "one  two\nthree\t four"  # 4 words
+    two_word_reference = "alpha   beta"
+    three_word_reference = "alpha\nbeta  gamma"
+
+    assert build_e3_subsets.reference_outgrows_source(source, two_word_reference) is False
+    assert build_e3_subsets.reference_outgrows_source(source, three_word_reference) is True

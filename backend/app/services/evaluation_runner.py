@@ -12,6 +12,7 @@ from ..core.mongo import (
     find_evaluation_set_entry_or_raise,
     get_evaluation_runs_collection,
     get_evaluation_sets_collection,
+    retry_while_database_unreachable,
 )
 from ..schemas.summary import LlmSummaryRequest
 from ..schemas.summary_spec import SummarySpec, resolve_target_length
@@ -68,8 +69,8 @@ async def _summarize_one_entry(run_doc: dict, run_entry: dict, set_language: str
     """Everything written back about a single entry, including the failure case."""
     entry_id = run_entry["entry_id"]
     try:
-        source_entry = await find_evaluation_set_entry_or_raise(
-            run_doc["evaluation_set_id"], entry_id
+        source_entry = await retry_while_database_unreachable(
+            find_evaluation_set_entry_or_raise, run_doc["evaluation_set_id"], entry_id
         )
         spec = SummarySpec.model_validate(run_doc["summary_spec"])
         length = resolve_target_length(
@@ -202,7 +203,8 @@ async def run_evaluation_batch(run_id: str) -> None:
         entry_id = run_entry["entry_id"]
         entry_filter = {"_id": ObjectId(run_id), "entries.entry_id": entry_id}
 
-        await runs.update_one(
+        await retry_while_database_unreachable(
+            runs.update_one,
             entry_filter,
             {"$set": {"entries.$.status": "running", "heartbeat_at": datetime.now(UTC)}},
         )
@@ -215,9 +217,9 @@ async def run_evaluation_batch(run_id: str) -> None:
             # Progress earns the attempt budget back, so the cap counts attempts that achieved
             # nothing rather than reclamations of a run that was working the whole time.
             write["resume_attempts"] = 0
-        await runs.update_one(entry_filter, {"$set": write})
+        await retry_while_database_unreachable(runs.update_one, entry_filter, {"$set": write})
 
         if run_doc["rate_limit_delay_ms"] > 0:
             await asyncio.sleep(run_doc["rate_limit_delay_ms"] / 1000)
 
-    await _finalize_run(runs, run_id)
+    await retry_while_database_unreachable(_finalize_run, runs, run_id)

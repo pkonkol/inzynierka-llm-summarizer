@@ -1,3 +1,6 @@
+import asyncio
+import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 import structlog
@@ -5,10 +8,16 @@ from bson import ObjectId
 from pymongo import AsyncMongoClient
 from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.errors import AutoReconnect
 
 from .config import RATE_LIMIT_RETENTION_SECONDS, settings
 
 log = structlog.get_logger(__name__)
+
+DATABASE_RETRY_INTERVAL_SECONDS = 15
+DATABASE_OUTAGE_WAIT_SECONDS = (
+    900  # the outages seen during the E3 runs (Firestore DNS, network drops) lasted 1-10 minutes.
+)
 
 _mongo_client: AsyncMongoClient | None = None
 
@@ -106,10 +115,10 @@ async def ensure_evaluation_runs_indexes(collection: AsyncCollection) -> None:
     await collection.create_index([("created_at", -1)])
 
 
-async def find_evaluation_set_entry(set_id: str, entry_id: str) -> dict | None:
-    """One set entry per round-trip; the whole entries array carries every input_text."""
-    document = await get_evaluation_sets_collection().find_one(
-        {"_id": ObjectId(set_id), "entries.entry_id": entry_id},
+async def _find_entry(collection: AsyncCollection, document_id: str, entry_id: str) -> dict | None:
+    """One entry per round-trip; the whole entries array can be large (every input_text, every verdict)."""
+    document = await collection.find_one(
+        {"_id": ObjectId(document_id), "entries.entry_id": entry_id},
         {"entries.$": 1},
     )
     if document is None or not document.get("entries"):
@@ -117,10 +126,21 @@ async def find_evaluation_set_entry(set_id: str, entry_id: str) -> dict | None:
     return document["entries"][0]
 
 
+async def find_evaluation_set_entry(set_id: str, entry_id: str) -> dict | None:
+    return await _find_entry(get_evaluation_sets_collection(), set_id, entry_id)
+
+
 async def find_evaluation_set_entry_or_raise(set_id: str, entry_id: str) -> dict:
     entry = await find_evaluation_set_entry(set_id, entry_id)
     if entry is None:
         raise ValueError(f"evaluation set {set_id} has no entry {entry_id}")
+    return entry
+
+
+async def find_evaluation_run_entry_or_raise(run_id: str, entry_id: str) -> dict:
+    entry = await _find_entry(get_evaluation_runs_collection(), run_id, entry_id)
+    if entry is None:
+        raise ValueError(f"evaluation run {run_id} has no entry {entry_id}")
     return entry
 
 
@@ -133,3 +153,22 @@ def stale_work_cutoff() -> datetime:
     the delay before it is reported.
     """
     return datetime.now(UTC) - timedelta(minutes=settings.stale_work_timeout_minutes)
+
+
+async def retry_while_database_unreachable[**P, T](
+    operation: Callable[P, Awaitable[T]], *args: P.args, **kwargs: P.kwargs
+) -> T:
+    """The operation's result, retried while the database is unreachable; the last error once the outage window has passed.
+
+    Background work owns its progress in the database, so a write lost to a short outage would
+    otherwise end the task and leave its status `running` until a restart.
+    """
+    deadline = time.monotonic() + DATABASE_OUTAGE_WAIT_SECONDS
+    while True:
+        try:
+            return await operation(*args, **kwargs)
+        except AutoReconnect as error:
+            if time.monotonic() > deadline:
+                raise
+            log.warning("database unreachable, retrying", error=str(error))
+        await asyncio.sleep(DATABASE_RETRY_INTERVAL_SECONDS)

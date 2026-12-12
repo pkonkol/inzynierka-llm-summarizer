@@ -12,9 +12,11 @@ from bson import ObjectId
 
 from ..core.background_work import track_background_work
 from ..core.mongo import (
+    find_evaluation_run_entry_or_raise,
     find_evaluation_set_entry_or_raise,
     get_evaluation_runs_collection,
     get_evaluation_sets_collection,
+    retry_while_database_unreachable,
 )
 from ..schemas.evaluation_run_api import (
     EvaluationRunEntryResponse,
@@ -32,7 +34,11 @@ log = structlog.get_logger(__name__)
 
 async def _store_pass_status(run_id: str, fields: dict[str, Any]) -> None:
     prefixed = {f"aggregate_metrics.judges.{key}": value for key, value in fields.items()}
-    await get_evaluation_runs_collection().update_one({"_id": ObjectId(run_id)}, {"$set": prefixed})
+    await retry_while_database_unreachable(
+        get_evaluation_runs_collection().update_one,
+        {"_id": ObjectId(run_id)},
+        {"$set": prefixed},
+    )
 
 
 async def reset_run_judgements(run_id: str, judge_model: str) -> None:
@@ -95,9 +101,6 @@ async def _judge_run_entries(
             "evaluation_set_id": 1,
             "entries.entry_id": 1,
             "entries.status": 1,
-            "entries.ai_summary": 1,
-            "entries.ai_metrics.judges": 1,
-            "entries.cross_metrics": 1,
         },
     )
     if run_doc is None:
@@ -120,7 +123,8 @@ async def _judge_run_entries(
 
     started_at = datetime.now(UTC)
     await _store_pass_status(
-        run_id, {"status": "running", "started_at": started_at, "heartbeat_at": started_at}
+        run_id,
+        {"status": "running", "started_at": started_at, "heartbeat_at": started_at},
     )
 
     updated_entries = 0
@@ -131,25 +135,24 @@ async def _judge_run_entries(
             if entry["status"] != "completed":
                 skipped_entries += 1
                 continue
-            set_entry = await find_evaluation_set_entry_or_raise(set_id, entry["entry_id"])
-            missing = _missing_judgements(entry, set_entry, judge, calibrated_judges_only)
-            if not missing.anything:
-                already_scored_entries += 1
-                continue
-            await _judge_entry(
+            judged = await retry_while_database_unreachable(
+                _judge_entry_if_missing,
                 run_id,
                 set_id,
                 set_doc["language"],
-                entry,
-                set_entry,
-                missing,
+                entry["entry_id"],
                 judge,
+                calibrated_judges_only,
             )
-            updated_entries += 1
+            if judged:
+                updated_entries += 1
+            else:
+                already_scored_entries += 1
     except Exception as exc:
         log.exception("judge pass failed")
         await _store_pass_status(
-            run_id, {"status": "failed", "error": str(exc), "finished_at": datetime.now(UTC)}
+            run_id,
+            {"status": "failed", "error": str(exc), "finished_at": datetime.now(UTC)},
         )
         raise
 
@@ -163,6 +166,28 @@ async def _judge_run_entries(
             "finished_at": datetime.now(UTC),
         },
     )
+
+
+async def _judge_entry_if_missing(
+    run_id: str,
+    set_id: str,
+    language: str,
+    entry_id: str,
+    judge: JudgeModelRef,
+    calibrated_judges_only: bool,
+) -> bool:
+    """Whether the entry needed this judge; False when every judgement was already stored.
+
+    Both entries are read afresh, so a retry after a lost connection sees what the failed attempt
+    already stored and never stores a judgement twice.
+    """
+    entry = await find_evaluation_run_entry_or_raise(run_id, entry_id)
+    set_entry = await find_evaluation_set_entry_or_raise(set_id, entry_id)
+    missing = _missing_judgements(entry, set_entry, judge, calibrated_judges_only)
+    if not missing.anything:
+        return False
+    await _judge_entry(run_id, set_id, language, entry, set_entry, missing, judge)
+    return True
 
 
 class _Need(Enum):

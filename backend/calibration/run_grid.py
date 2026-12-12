@@ -26,6 +26,7 @@ from app.schemas.evaluation_run_api import (
 )
 from app.schemas.evaluation_set_api import (
     EvaluationSetCreateResponse,
+    EvaluationSetExportResponse,
     EvaluationSetImportRequest,
     EvaluationSetListItemResponse,
 )
@@ -40,6 +41,8 @@ JUDGE_TIMEOUT_SECONDS_PER_ENTRY = 300  # the hy4-flash smoke took 2.5-3.5 min pe
 TIMEOUT_SECONDS_PER_ENTRY = 120  # the 0.8b smoke took ~5 s per entry; bigger models and extract_then_synthesize need the headroom.
 RESTART_WAIT_SECONDS = 600  # how long starting a run or a judge pass, or reading entries, waits out a backend restart; polling waits until its own run deadline instead.
 RESTART_STATUS_CODES = frozenset({502, 503, 504})
+# The backend answers 500 while its database is unreachable; a GET changes nothing, so it is safe to repeat.
+RETRIED_GET_STATUS_CODES = RESTART_STATUS_CODES | {500}
 # The app never answers 503, so the request did not reach it; after 502/504 a proxy may already have passed a POST on.
 UNPROCESSED_STATUS_CODES = frozenset({503})
 FINISHED_STATUSES = frozenset({"completed", "failed"})
@@ -309,6 +312,13 @@ def fetch_entries(client: httpx.Client, run_id: str) -> list[EvaluationRunEntryR
     return EvaluationRunEntriesResponse.model_validate_json(response.content).entries
 
 
+def fetch_set_export(client: httpx.Client, set_id: str) -> EvaluationSetExportResponse:
+    response = _request_waiting_out_restart(
+        client, "GET", f"{RESEARCH_API}/evaluation-sets/{set_id}/export", _restart_wait_deadline()
+    )
+    return EvaluationSetExportResponse.model_validate_json(response.content)
+
+
 def print_report_header() -> None:
     print("| set | model | strategy | run | status | seconds | completed | failed | judges |")
     print("|---|---|---|---|---|---|---|---|---|")
@@ -377,12 +387,13 @@ def _request_waiting_out_restart(
 ) -> httpx.Response:
     """The response once the backend answers; TimeoutError if it is still unreachable at the deadline.
 
-    Unreachable means 502/503/504 or a network error. A POST is retried only when it surely never
-    reached the app (no connection, or 503), so a lost response cannot start the same run twice.
+    Unreachable means 502/503/504 or a network error, and for a GET also 500. A POST is retried
+    only when it surely never reached the app (no connection, or 503), so a lost response cannot
+    start the same run twice.
     """
     if method == "GET":
         retried_errors: tuple[type[httpx.TransportError], ...] = (httpx.TransportError,)
-        retried_status_codes = RESTART_STATUS_CODES
+        retried_status_codes = RETRIED_GET_STATUS_CODES
     else:
         retried_errors = (httpx.ConnectError, httpx.ConnectTimeout)
         retried_status_codes = UNPROCESSED_STATUS_CODES

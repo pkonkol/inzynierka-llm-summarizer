@@ -1,7 +1,14 @@
+import asyncio
+import copy
+import time
+from collections.abc import Callable
 from unittest.mock import AsyncMock
 
 import pytest
+from bson import ObjectId
+from pymongo.errors import AutoReconnect, NetworkTimeout
 
+from app.core import mongo
 from app.schemas.context_expansion import ContextExpansionResult
 from app.schemas.evaluation_run_api import EvaluationRunCreateRequest
 from app.schemas.summary import LlmSummaryResult, UsageMetadata
@@ -170,3 +177,183 @@ async def test_case_27_a_staged_run_stores_the_context_on_each_entry(
     )
 
     assert result["context_expansion"] == expansion.model_dump()
+
+
+# ---------------------------------------------------------------- the database drops out for a moment
+
+_OUTAGE_WINDOW_SECONDS = 0.05
+
+
+@pytest.fixture
+def short_outage_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    # raising=False keeps a missing constant a red test instead of a setup error
+    monkeypatch.setattr(mongo, "DATABASE_RETRY_INTERVAL_SECONDS", 0, raising=False)
+    monkeypatch.setattr(
+        mongo, "DATABASE_OUTAGE_WAIT_SECONDS", _OUTAGE_WINDOW_SECONDS, raising=False
+    )
+
+
+async def test_an_operation_is_retried_after_the_database_drops_out(
+    short_outage_window: None,
+) -> None:
+    attempts = 0
+
+    async def operation() -> str:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise AutoReconnect("primary unreachable")
+        return "stored"
+
+    assert await mongo.retry_while_database_unreachable(operation) == "stored"
+    assert attempts == 2
+
+
+async def test_a_network_timeout_counts_as_the_database_being_unreachable(
+    short_outage_window: None,
+) -> None:
+    attempts = 0
+
+    async def operation() -> str:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise NetworkTimeout("socket timed out")
+        return "stored"
+
+    assert await mongo.retry_while_database_unreachable(operation) == "stored"
+    assert attempts == 2
+
+
+async def test_the_last_error_is_raised_once_the_outage_window_has_elapsed(
+    short_outage_window: None,
+) -> None:
+    raised: list[AutoReconnect] = []
+
+    async def operation() -> None:
+        raised.append(AutoReconnect(f"attempt {len(raised) + 1}"))
+        raise raised[-1]
+
+    started_at = time.monotonic()
+    with pytest.raises(AutoReconnect) as excinfo:
+        await asyncio.wait_for(mongo.retry_while_database_unreachable(operation), timeout=5)
+
+    assert time.monotonic() - started_at >= _OUTAGE_WINDOW_SECONDS
+    assert len(raised) > 1
+    assert excinfo.value is raised[-1]
+
+
+async def test_any_other_error_propagates_without_a_retry(short_outage_window: None) -> None:
+    attempts = 0
+
+    async def operation() -> None:
+        nonlocal attempts
+        attempts += 1
+        raise ValueError("bad query")
+
+    with pytest.raises(ValueError, match="bad query"):
+        await mongo.retry_while_database_unreachable(operation)
+    assert attempts == 1
+
+
+class _FakeRunsCollection:
+    """The run document in memory; a write can be made to fail with AutoReconnect, once, at the edge."""
+
+    def __init__(self, document: dict) -> None:
+        self.document = document
+        self.outage_hits: Callable[[dict], bool] | None = None
+        self.outages_raised = 0
+
+    def drop_out_once_on_write_where(self, hits: Callable[[dict], bool]) -> None:
+        self.outage_hits = hits
+
+    async def find_one(self, _query: dict, _projection: dict | None = None) -> dict:
+        return copy.deepcopy(self.document)
+
+    async def update_one(self, query: dict, update: dict, **_: object) -> None:
+        fields = update["$set"]
+        if self.outage_hits is not None and self.outage_hits(fields):
+            self.outage_hits = None
+            self.outages_raised += 1
+            raise AutoReconnect("primary unreachable")
+        entry = next(
+            (e for e in self.document["entries"] if e["entry_id"] == query.get("entries.entry_id")),
+            None,
+        )
+        for path, value in fields.items():
+            if path.startswith("entries.$."):
+                entry[path.removeprefix("entries.$.")] = value
+                continue
+            *parents, leaf = path.split(".")
+            container = self.document
+            for parent in parents:
+                container = container.setdefault(parent, {})
+            container[leaf] = value
+
+
+class _FakeSetsCollection:
+    async def find_one(self, _query: dict, _projection: dict | None = None) -> dict:
+        return {"language": "en"}
+
+
+@pytest.fixture
+def stored_run(monkeypatch: pytest.MonkeyPatch, short_outage_window: None) -> _FakeRunsCollection:
+    spec = SummarySpec.model_validate({"length": {"policy": "explicit", "target_words": 40}})
+    document = {
+        **_run_doc(spec),
+        "_id": ObjectId(),
+        "evaluation_set_id": str(ObjectId()),
+        "rate_limit_delay_ms": 0,
+        "status": "pending",
+        "entries": [
+            {"entry_id": entry_id, "golden_summary": _GOLDEN, "status": "pending"}
+            for entry_id in ("e1", "e2")
+        ],
+    }
+    runs = _FakeRunsCollection(document)
+    monkeypatch.setattr(evaluation_runner, "get_evaluation_runs_collection", lambda: runs)
+    monkeypatch.setattr(
+        evaluation_runner, "get_evaluation_sets_collection", lambda: _FakeSetsCollection()
+    )
+    return runs
+
+
+@pytest.mark.parametrize(
+    "write_that_drops_out",
+    [
+        pytest.param(
+            lambda fields: fields.get("entries.$.status") == "running", id="entry-running"
+        ),
+        pytest.param(
+            lambda fields: fields.get("entries.$.status") == "completed", id="entry-result"
+        ),
+        pytest.param(lambda fields: "aggregate_metrics.completed_entries" in fields, id="finalize"),
+    ],
+)
+async def test_a_run_completes_when_one_database_write_drops_out_once(
+    mocked_entry_pipeline: dict[str, AsyncMock],
+    stored_run: _FakeRunsCollection,
+    write_that_drops_out: Callable[[dict], bool],
+) -> None:
+    stored_run.drop_out_once_on_write_where(write_that_drops_out)
+
+    await evaluation_runner.run_evaluation_batch(str(stored_run.document["_id"]))
+
+    assert stored_run.outages_raised == 1
+    assert stored_run.document["status"] == "completed"
+    assert [entry["status"] for entry in stored_run.document["entries"]] == ["completed"] * 2
+    assert [entry["ai_summary"] for entry in stored_run.document["entries"]] == ["AI summary."] * 2
+    assert stored_run.document["aggregate_metrics"]["completed_entries"] == 2
+
+
+async def test_an_entry_whose_result_was_produced_is_not_summarised_again_after_a_dropout(
+    mocked_entry_pipeline: dict[str, AsyncMock], stored_run: _FakeRunsCollection
+) -> None:
+    stored_run.drop_out_once_on_write_where(
+        lambda fields: fields.get("entries.$.status") == "completed"
+    )
+
+    await evaluation_runner.run_evaluation_batch(str(stored_run.document["_id"]))
+
+    assert stored_run.outages_raised == 1
+    assert mocked_entry_pipeline["generate_summary"].await_count == 2

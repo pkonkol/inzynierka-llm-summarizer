@@ -387,16 +387,6 @@ def test_run_grid_asks_for_summaries_in_the_set_language(backend: FakeBackend) -
     assert [body["language"] for body in backend.run_requests] == ["en", "pl"]
 
 
-def test_a_server_error_on_polling_stops_at_once(backend: FakeBackend) -> None:
-    client = authenticated_client(API_URL, "secret")
-    backend.polls["broken"] = 0
-    backend.broken_polls = True
-
-    with pytest.raises(httpx.HTTPStatusError, match="500"):
-        wait_for_run(client, "broken", 30)
-    assert backend.requests.count(("GET", "/api/v1/research/runs/broken")) == 1
-
-
 def test_reading_entries_survives_a_backend_restart(backend: FakeBackend) -> None:
     client = authenticated_client(API_URL, "secret")
     backend.unreachable_entry_reads = 2
@@ -527,3 +517,93 @@ def test_failures_list_a_failed_judge_pass_without_an_error(
     print_failures(results)
 
     assert "- a / ollama:m / direct: judge pass: None" in capsys.readouterr().out
+
+
+def _answer_run_reads_with_500(
+    backend: FakeBackend, monkeypatch: pytest.MonkeyPatch, times: int
+) -> None:
+    """The first `times` GETs of a run (not of its entries) answer 500, as the backend does mid-outage."""
+    original_handle = backend.handle
+    remaining = {"count": times}
+
+    def failing_run_reads(request: httpx.Request) -> httpx.Response:
+        is_run_read = (
+            request.method == "GET"
+            and "/runs/" in request.url.path
+            and not request.url.path.endswith("/entries")
+        )
+        if is_run_read and remaining["count"] > 0:
+            remaining["count"] -= 1
+            backend.requests.append((request.method, request.url.path))
+            return httpx.Response(500, json={"detail": "database unreachable"})
+        return original_handle(request)
+
+    monkeypatch.setattr(backend, "handle", failing_run_reads)
+
+
+def test_polling_a_run_survives_a_server_error_during_a_database_outage(
+    backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend.polls["run-9"] = 0
+    _answer_run_reads_with_500(backend, monkeypatch, times=3)
+    client = authenticated_client(API_URL, "secret")
+
+    run = wait_for_run(client, "run-9", 30)
+
+    assert run.status == "completed"
+    assert backend.requests.count(("GET", "/api/v1/research/runs/run-9")) == 5
+
+
+def test_polling_a_judge_pass_survives_a_server_error_during_a_database_outage(
+    backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend.polls["run-9"] = 0
+    _answer_run_reads_with_500(backend, monkeypatch, times=3)
+    client = authenticated_client(API_URL, "secret")
+
+    judge_pass = run_judges(client, "run-9", _JUDGE, 30)
+
+    assert judge_pass.status == "completed"
+
+
+def test_a_server_error_that_never_clears_ends_at_the_poll_deadline(
+    backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = authenticated_client(API_URL, "secret")
+    backend.polls["broken"] = 0
+    backend.broken_polls = True
+    clock = itertools.count(0.0, 10.0)
+    monkeypatch.setattr(run_grid.time, "monotonic", lambda: next(clock))
+
+    with pytest.raises(TimeoutError):
+        wait_for_run(client, "broken", 30)
+    assert backend.requests.count(("GET", "/api/v1/research/runs/broken")) > 1
+
+
+def test_a_server_error_on_starting_a_run_is_not_retried(backend: FakeBackend) -> None:
+    client = authenticated_client(API_URL, "secret")
+    backend.run_start_failures = [500]
+
+    with pytest.raises(httpx.HTTPStatusError, match="500"):
+        run_grid.run_grid(client, ["a"], [ModelRef("ollama", "m")], ["direct"], None)
+    assert len(backend.run_requests) == 1
+
+
+def test_a_server_error_on_starting_a_judge_pass_is_not_retried(
+    backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original_handle = backend.handle
+
+    def judges_endpoint_answers_500(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/judges"):
+            backend.requests.append((request.method, request.url.path))
+            return httpx.Response(500, json={"detail": "database unreachable"})
+        return original_handle(request)
+
+    monkeypatch.setattr(backend, "handle", judges_endpoint_answers_500)
+    client = authenticated_client(API_URL, "secret")
+    backend.polls["run-9"] = 0
+
+    with pytest.raises(httpx.HTTPStatusError, match="500"):
+        run_judges(client, "run-9", _JUDGE, 30)
+    assert backend.requests.count(("POST", "/api/v1/research/runs/run-9/judges")) == 1

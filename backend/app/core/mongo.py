@@ -15,9 +15,7 @@ from .config import RATE_LIMIT_RETENTION_SECONDS, settings
 log = structlog.get_logger(__name__)
 
 DATABASE_RETRY_INTERVAL_SECONDS = 15
-DATABASE_OUTAGE_WAIT_SECONDS = (
-    900  # the outages seen during the E3 runs (Firestore DNS, network drops) lasted 1-10 minutes.
-)
+DATABASE_OUTAGE_WAIT_SECONDS = 900  # the outages seen during evaluation runs in Dec 2026 (Firestore DNS, network drops) lasted 1-10 minutes.
 
 _mongo_client: AsyncMongoClient | None = None
 
@@ -161,14 +159,18 @@ async def retry_while_database_unreachable[**P, T](
     """The operation's result, retried while the database is unreachable; the last error once the outage window has passed.
 
     Background work owns its progress in the database, so a write lost to a short outage would
-    otherwise end the task and leave its status `running` until a restart.
+    otherwise end the task and leave its status `running` until a restart. The window opens at the
+    first error, so a long operation keeps its full window. The operation runs again from the
+    start, so it must be safe to repeat: a write that raised may already have been applied.
     """
-    deadline = time.monotonic() + DATABASE_OUTAGE_WAIT_SECONDS
+    deadline: float | None = None
     while True:
         try:
             return await operation(*args, **kwargs)
         except AutoReconnect as error:
-            if time.monotonic() > deadline:
+            if deadline is None:
+                deadline = time.monotonic() + DATABASE_OUTAGE_WAIT_SECONDS
+            elif time.monotonic() > deadline:
                 raise
             log.warning("database unreachable, retrying", error=str(error))
         await asyncio.sleep(DATABASE_RETRY_INTERVAL_SECONDS)

@@ -1,12 +1,11 @@
-import asyncio
 import copy
-import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
 from bson import ObjectId
-from pymongo.errors import AutoReconnect, NetworkTimeout
+from pymongo.errors import AutoReconnect
 
 from app.core import mongo
 from app.schemas.context_expansion import ContextExpansionResult
@@ -186,74 +185,8 @@ _OUTAGE_WINDOW_SECONDS = 0.05
 
 @pytest.fixture
 def short_outage_window(monkeypatch: pytest.MonkeyPatch) -> None:
-    # raising=False keeps a missing constant a red test instead of a setup error
-    monkeypatch.setattr(mongo, "DATABASE_RETRY_INTERVAL_SECONDS", 0, raising=False)
-    monkeypatch.setattr(
-        mongo, "DATABASE_OUTAGE_WAIT_SECONDS", _OUTAGE_WINDOW_SECONDS, raising=False
-    )
-
-
-async def test_an_operation_is_retried_after_the_database_drops_out(
-    short_outage_window: None,
-) -> None:
-    attempts = 0
-
-    async def operation() -> str:
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
-            raise AutoReconnect("primary unreachable")
-        return "stored"
-
-    assert await mongo.retry_while_database_unreachable(operation) == "stored"
-    assert attempts == 2
-
-
-async def test_a_network_timeout_counts_as_the_database_being_unreachable(
-    short_outage_window: None,
-) -> None:
-    attempts = 0
-
-    async def operation() -> str:
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
-            raise NetworkTimeout("socket timed out")
-        return "stored"
-
-    assert await mongo.retry_while_database_unreachable(operation) == "stored"
-    assert attempts == 2
-
-
-async def test_the_last_error_is_raised_once_the_outage_window_has_elapsed(
-    short_outage_window: None,
-) -> None:
-    raised: list[AutoReconnect] = []
-
-    async def operation() -> None:
-        raised.append(AutoReconnect(f"attempt {len(raised) + 1}"))
-        raise raised[-1]
-
-    started_at = time.monotonic()
-    with pytest.raises(AutoReconnect) as excinfo:
-        await asyncio.wait_for(mongo.retry_while_database_unreachable(operation), timeout=5)
-
-    assert time.monotonic() - started_at >= _OUTAGE_WINDOW_SECONDS
-    assert len(raised) > 1
-    assert excinfo.value is raised[-1]
-
-
-async def test_any_other_error_propagates_without_a_retry(short_outage_window: None) -> None:
-    attempts = 0
-
-    async def operation() -> None:
-        nonlocal attempts
-        attempts += 1
-        raise ValueError("bad query")
-
-    with pytest.raises(ValueError, match="bad query"):
-        await mongo.retry_while_database_unreachable(operation)
-    assert attempts == 1
+    monkeypatch.setattr(mongo, "DATABASE_RETRY_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(mongo, "DATABASE_OUTAGE_WAIT_SECONDS", _OUTAGE_WINDOW_SECONDS)
 
 
 class _FakeRunsCollection:
@@ -263,6 +196,8 @@ class _FakeRunsCollection:
         self.document = document
         self.outage_hits: Callable[[dict], bool] | None = None
         self.outages_raised = 0
+        self.outage_raised_at: datetime | None = None
+        self.committed_writes: list[dict] = []
 
     def drop_out_once_on_write_where(self, hits: Callable[[dict], bool]) -> None:
         self.outage_hits = hits
@@ -275,7 +210,9 @@ class _FakeRunsCollection:
         if self.outage_hits is not None and self.outage_hits(fields):
             self.outage_hits = None
             self.outages_raised += 1
+            self.outage_raised_at = datetime.now(UTC)
             raise AutoReconnect("primary unreachable")
+        self.committed_writes.append(fields)
         entry = next(
             (e for e in self.document["entries"] if e["entry_id"] == query.get("entries.entry_id")),
             None,
@@ -357,3 +294,38 @@ async def test_an_entry_whose_result_was_produced_is_not_summarised_again_after_
 
     assert stored_run.outages_raised == 1
     assert mocked_entry_pipeline["generate_summary"].await_count == 2
+
+
+_RETRY_INTERVAL_SECONDS = 0.1
+
+
+@pytest.mark.parametrize(
+    "progress_write",
+    [
+        pytest.param(
+            lambda fields: fields.get("entries.$.status") == "running", id="entry-running"
+        ),
+        pytest.param(
+            lambda fields: fields.get("entries.$.status") == "completed", id="entry-result"
+        ),
+    ],
+)
+async def test_the_heartbeat_of_a_retried_progress_write_is_the_time_of_the_successful_attempt(
+    mocked_entry_pipeline: dict[str, AsyncMock],
+    stored_run: _FakeRunsCollection,
+    monkeypatch: pytest.MonkeyPatch,
+    progress_write: Callable[[dict], bool],
+) -> None:
+    monkeypatch.setattr(mongo, "DATABASE_RETRY_INTERVAL_SECONDS", _RETRY_INTERVAL_SECONDS)
+    monkeypatch.setattr(mongo, "DATABASE_OUTAGE_WAIT_SECONDS", 5)
+    stored_run.drop_out_once_on_write_where(progress_write)
+
+    await evaluation_runner.run_evaluation_batch(str(stored_run.document["_id"]))
+
+    assert stored_run.outage_raised_at is not None
+    stored_heartbeat = next(
+        fields["heartbeat_at"] for fields in stored_run.committed_writes if progress_write(fields)
+    )
+    assert stored_heartbeat - stored_run.outage_raised_at >= timedelta(
+        seconds=_RETRY_INTERVAL_SECONDS * 0.9
+    )

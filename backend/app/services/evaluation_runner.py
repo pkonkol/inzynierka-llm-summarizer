@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from typing import Any
 
 import structlog
 from bson import ObjectId
@@ -157,6 +158,25 @@ async def _finalize_run(runs: AsyncCollection, run_id: str) -> None:
     )
 
 
+async def _mark_entry_running(runs: AsyncCollection, entry_filter: dict[str, Any]) -> None:
+    await runs.update_one(
+        entry_filter,
+        {"$set": {"entries.$.status": "running", "heartbeat_at": datetime.now(UTC)}},
+    )
+
+
+async def _store_entry_result(
+    runs: AsyncCollection, entry_filter: dict[str, Any], result: dict[str, Any]
+) -> None:
+    write = {f"entries.$.{key}": value for key, value in result.items()}
+    write["heartbeat_at"] = datetime.now(UTC)
+    if result["status"] == "completed":
+        # Progress earns the attempt budget back, so the cap counts attempts that achieved
+        # nothing rather than reclamations of a run that was working the whole time.
+        write["resume_attempts"] = 0
+    await runs.update_one(entry_filter, {"$set": write})
+
+
 @track_background_work("evaluation_run")
 async def run_evaluation_batch(run_id: str) -> None:
     runs = get_evaluation_runs_collection()
@@ -203,21 +223,9 @@ async def run_evaluation_batch(run_id: str) -> None:
         entry_id = run_entry["entry_id"]
         entry_filter = {"_id": ObjectId(run_id), "entries.entry_id": entry_id}
 
-        await retry_while_database_unreachable(
-            runs.update_one,
-            entry_filter,
-            {"$set": {"entries.$.status": "running", "heartbeat_at": datetime.now(UTC)}},
-        )
-
+        await retry_while_database_unreachable(_mark_entry_running, runs, entry_filter)
         result = await _summarize_one_entry(run_doc, run_entry, set_doc["language"])
-
-        write = {f"entries.$.{key}": value for key, value in result.items()}
-        write["heartbeat_at"] = datetime.now(UTC)
-        if result["status"] == "completed":
-            # Progress earns the attempt budget back, so the cap counts attempts that achieved
-            # nothing rather than reclamations of a run that was working the whole time.
-            write["resume_attempts"] = 0
-        await retry_while_database_unreachable(runs.update_one, entry_filter, {"$set": write})
+        await retry_while_database_unreachable(_store_entry_result, runs, entry_filter, result)
 
         if run_doc["rate_limit_delay_ms"] > 0:
             await asyncio.sleep(run_doc["rate_limit_delay_ms"] / 1000)

@@ -23,7 +23,7 @@ from app.services.metrics.fact_level_judges import MAIN_JUDGE
 from calibration.agreement_stats import cluster_bootstrap_interval
 from calibration.build_e3_subsets import reference_outgrows_input
 from calibration.compare_judges import RunWithEntries, fetch_runs, run_model
-from calibration.opus_sets import OPUS_SET_PREFIX, human_set_of
+from calibration.opus_sets import OPUS_SET_PREFIX, human_set_of, opus_spec_of
 from calibration.run_grid import authenticated_client, fetch_set_export
 
 log = structlog.get_logger()
@@ -34,6 +34,7 @@ PAIRED_METRICS = (*JUDGE_METRICS, *REFERENCE_METRICS)
 METRICS = (*PAIRED_METRICS, "words")
 HUMAN_GOLDEN = "golden (human)"
 OPUS_GOLDEN = "golden (Opus)"
+E3_SPEC = "e3"
 ALL_SETS = "all"
 FULL_SOURCES_SUFFIX = " (full sources)"
 ALL_SETS_FULL_SOURCES = ALL_SETS + FULL_SOURCES_SUFFIX
@@ -89,7 +90,12 @@ def result_rows(
             for metric, value in summary.values.items():
                 values[(set_name, summary.summary_source, metric)].append(value)
     return [
-        ResultRow(set_name, summary_source, metric, *_estimate(group_values))
+        ResultRow(
+            set_name=set_name,
+            summary_source=summary_source,
+            metric=metric,
+            **_estimate(group_values)._asdict(),
+        )
         for (set_name, summary_source, metric), group_values in sorted(values.items())
     ]
 
@@ -112,7 +118,18 @@ def paired_rows(
         shared = sorted(first_values.keys() & second_values.keys())
         if shared:
             differences = [first_values[key] - second_values[key] for key in shared]
-            rows.append(PairedRow(set_name, first, second, metric, *_estimate(differences)))
+            estimate = _estimate(differences)
+            paired_row = PairedRow(
+                set_name=set_name,
+                first_source=first,
+                second_source=second,
+                metric=metric,
+                mean_difference=estimate.mean,
+                n=estimate.n,
+                ci_low=estimate.ci_low,
+                ci_high=estimate.ci_high,
+            )
+            rows.append(paired_row)
     return rows
 
 
@@ -149,7 +166,7 @@ def _judged_summaries(runs: list[RunWithEntries], judge_model: str) -> Iterator[
         set_name = run_with_entries.run.evaluation_set_name
         is_opus_set = set_name.startswith(OPUS_SET_PREFIX)
         report_set = human_set_of(set_name) if is_opus_set else set_name
-        golden_label = OPUS_GOLDEN if is_opus_set else HUMAN_GOLDEN
+        golden_label = _opus_golden_label(set_name) if is_opus_set else HUMAN_GOLDEN
         model = run_model(run_with_entries.run)
         for entry in run_with_entries.entries:
             if not is_opus_set and entry.ai_summary is not None:
@@ -163,6 +180,12 @@ def _judged_summaries(runs: list[RunWithEntries], judge_model: str) -> Iterator[
                     "words": _word_count(entry.golden_summary),
                 }
                 yield _JudgedSummary(report_set, golden_label, entry.url, golden_values)
+
+
+def _opus_golden_label(opus_set_name: str) -> str:
+    """golden (Opus) for the e3 spec, which matches the human reference's length; golden (Opus, <spec>) for a preset."""
+    spec_name = opus_spec_of(opus_set_name)
+    return OPUS_GOLDEN if spec_name == E3_SPEC else f"{OPUS_GOLDEN.removesuffix(')')}, {spec_name})"
 
 
 def _ai_values(
@@ -240,8 +263,6 @@ def _word_count(text: str) -> int:
 
 
 class _Estimate(NamedTuple):
-    """The last four fields of ResultRow and PairedRow, in their order."""
-
     mean: float
     n: int
     ci_low: float | None

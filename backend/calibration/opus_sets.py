@@ -302,10 +302,19 @@ def opus_set_name(spec_name: str, set_name: str, count: int) -> str:
 
 def human_set_of(opus_set_name: str) -> str:
     """The E3 set with the human references that an Opus set took its sources from."""
+    return subset_name(_parse_opus_set_name(opus_set_name)["set"])
+
+
+def opus_spec_of(opus_set_name: str) -> str:
+    """The spec the Opus references of the set were written under."""
+    return _parse_opus_set_name(opus_set_name)["spec"]
+
+
+def _parse_opus_set_name(opus_set_name: str) -> re.Match[str]:
     match = OPUS_SET_NAME.match(opus_set_name)
     if match is None:
         raise ValueError(f"{opus_set_name} is not an Opus set name")
-    return subset_name(match["set"])
+    return match
 
 
 def opus_set_file(spec_name: str, set_name: str, count: int) -> Path:

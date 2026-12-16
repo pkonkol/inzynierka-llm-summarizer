@@ -811,3 +811,24 @@ def test_human_set_of_inverts_the_name_build_sets_gives_a_set(
 def test_human_set_of_rejects_a_name_that_is_not_an_opus_set(not_an_opus_set: str) -> None:
     with pytest.raises(ValueError):
         opus_sets.human_set_of(not_an_opus_set)
+
+
+@pytest.mark.parametrize(
+    ("opus_set_name", "spec_name"),
+    [
+        ("e3-opus-e3-cnn_dailymail-50", "e3"),
+        ("e3-opus-facts-gumsum-48", "facts"),
+        ("e3-opus-key_points-curation-50", "key_points"),  # gitleaks:allow
+        ("e3-opus-one_sentence-psc-12", "one_sentence"),
+    ],
+)
+def test_opus_spec_of_returns_the_spec_the_set_was_written_for(
+    opus_set_name: str, spec_name: str
+) -> None:
+    assert opus_sets.opus_spec_of(opus_set_name) == spec_name
+
+
+@pytest.mark.parametrize("not_an_opus_set", ["e3-cnn_dailymail-50", "e3-opus-facts-unknown_set-10"])
+def test_opus_spec_of_rejects_a_name_that_is_not_an_opus_set(not_an_opus_set: str) -> None:
+    with pytest.raises(ValueError):
+        opus_sets.opus_spec_of(not_an_opus_set)

@@ -604,6 +604,10 @@ def _opus_set_name(human_set_name: str = SET_CNN, spec_name: str = "e3", count: 
     return f"{OPUS_PREFIX}{spec_name}-{set_name}-{count}"
 
 
+def _opus_label(spec_name: str) -> str:
+    return OPUS_LABEL if spec_name == "e3" else f"golden (Opus, {spec_name})"
+
+
 def _opus_run(
     model: str = MODEL_A,
     run_id: str = "run-opus",
@@ -677,19 +681,27 @@ def test_opus_references_of_any_spec_are_reported_under_the_human_set_name(
 ) -> None:
     rows = result_rows([_opus_run(spec_name=spec_name, count=count)], JUDGE)
 
-    faithfulness = _only(rows, OPUS_LABEL, "faithfulness", SET_CNN)
+    faithfulness = _only(rows, _opus_label(spec_name), "faithfulness", SET_CNN)
     assert faithfulness.mean == pytest.approx(0.9)
     assert {row.set_name for row in rows} == {SET_CNN, "all"}
 
 
-def test_opus_references_of_two_specs_of_one_set_are_reported_under_one_set_name() -> None:
+def test_opus_references_of_two_specs_of_one_set_get_separate_rows_each_with_its_own_n() -> None:
     facts = _opus_run(spec_name="facts", count=48, run_id="run-facts")
-    topics = _opus_run(spec_name="topics", count=50, run_id="run-topics")
+    topics = [
+        _opus_run(spec_name="topics", count=50, run_id="run-topics"),
+        _opus_run(spec_name="topics", count=50, run_id="run-topics-2"),
+    ]
 
-    rows = result_rows([facts, topics], JUDGE)
+    rows = result_rows([facts, *topics], JUDGE)
 
     assert {row.set_name for row in rows} == {SET_CNN, "all"}
-    assert _only(rows, OPUS_LABEL, "faithfulness", SET_CNN).n == 2
+    assert {row.summary_source for row in rows} == {
+        "golden (Opus, facts)",
+        "golden (Opus, topics)",
+    }
+    assert _only(rows, "golden (Opus, facts)", "faithfulness", SET_CNN).n == 1
+    assert _only(rows, "golden (Opus, topics)", "faithfulness", SET_CNN).n == 1
 
 
 # ---------------------------------------------------------------- confidence interval
@@ -1031,7 +1043,7 @@ def test_a_fragment_input_of_one_set_does_not_touch_the_same_url_in_another_set(
 
 
 def test_the_all_full_sources_row_pools_the_full_view_of_every_set() -> None:
-    # CNN keeps 2 of 3 summaries (0.0, 0.0); GUMSUM has no fragment_inputs source and contributes both (1.0, 1.0)
+    # CNN keeps 2 of 3 summaries (0.0, 0.0); GUMSUM has no fragment input and contributes both (1.0, 1.0)
     runs = [
         _run(
             [_scored_entry("e1", 0.0), _scored_entry("e2", 0.0), _scored_entry("e3", 1.0)],
@@ -1378,9 +1390,30 @@ def test_the_model_summary_pairs_with_the_opus_golden_of_a_preset_spec_set() -> 
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    pair = _only_paired(rows, OPUS_LABEL, MODEL_A, "faithfulness")
+    pair = _only_paired(rows, "golden (Opus, facts)", MODEL_A, "faithfulness")
     assert pair.n == 2
     assert pair.mean_difference == pytest.approx(0.25)
+
+
+def test_opus_goldens_of_two_specs_of_one_set_are_paired_with_the_model_and_with_each_other() -> (
+    None
+):
+    runs = [
+        _run([_scored_entry("e1", 0.7)], model=MODEL_A, run_id="run-a"),
+        _opus_run_of([_scored_entry("e1", 0.1, 0.9)], spec_name="facts", count=48, run_id="r-f"),
+        _opus_run_of([_scored_entry("e1", 0.1, 0.6)], spec_name="topics", run_id="r-t"),
+    ]
+
+    rows = e3_results.paired_rows(runs, JUDGE)
+
+    facts_with_model = _only_paired(rows, "golden (Opus, facts)", MODEL_A, "faithfulness")
+    assert facts_with_model.mean_difference == pytest.approx(0.2)
+    topics_with_model = _only_paired(rows, "golden (Opus, topics)", MODEL_A, "faithfulness")
+    assert topics_with_model.mean_difference == pytest.approx(-0.1)
+    facts_with_topics = _only_paired(
+        rows, "golden (Opus, facts)", "golden (Opus, topics)", "faithfulness"
+    )
+    assert facts_with_topics.mean_difference == pytest.approx(0.3)
 
 
 def test_summaries_of_runs_on_opus_sets_are_not_a_paired_source() -> None:

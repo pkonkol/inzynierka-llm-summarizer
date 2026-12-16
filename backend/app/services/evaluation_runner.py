@@ -171,8 +171,7 @@ async def _store_entry_result(
     write = {f"entries.$.{key}": value for key, value in result.items()}
     write["heartbeat_at"] = datetime.now(UTC)
     if result["status"] == "completed":
-        # Progress earns the attempt budget back, so the cap counts attempts that achieved
-        # nothing rather than reclamations of a run that was working the whole time.
+        # A completed entry resets the resume cap, so the cap counts only attempts that achieved nothing.
         write["resume_attempts"] = 0
     await runs.update_one(entry_filter, {"$set": write})
 

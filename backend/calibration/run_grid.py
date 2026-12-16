@@ -39,7 +39,7 @@ RESEARCH_API = "/api/v1/research"
 POLL_INTERVAL_SECONDS = 10
 JUDGE_TIMEOUT_SECONDS_PER_ENTRY = 300  # the hy4-flash smoke took 2.5-3.5 min per entry, most of it deepeval's SummarizationMetric.
 TIMEOUT_SECONDS_PER_ENTRY = 120  # the 0.8b smoke took ~5 s per entry; bigger models and extract_then_synthesize need the headroom.
-RESTART_WAIT_SECONDS = 600  # how long starting a run or a judge pass, or reading entries, waits out a backend restart; polling waits until its own run deadline instead.
+OUTAGE_WAIT_SECONDS = 600  # how long starting a run or a judge pass, or reading entries, waits out a backend restart or a database outage; polling waits until its own run deadline instead.
 RESTART_STATUS_CODES = frozenset({502, 503, 504})
 # The backend answers 500 while its database is unreachable; a GET changes nothing, so it is safe to repeat.
 RETRIED_GET_STATUS_CODES = RESTART_STATUS_CODES | {500}
@@ -244,7 +244,7 @@ def start_run(
         client,
         "POST",
         f"{RESEARCH_API}/evaluation-sets/{evaluation_set.evaluation_set_id}/runs",
-        _restart_wait_deadline(),
+        _outage_wait_deadline(),
         json=request.model_dump(mode="json"),
     )
     return EvaluationRunCreateResponse.model_validate_json(response.content).evaluation_run_id
@@ -270,7 +270,7 @@ def run_judges(
         client,
         "POST",
         f"{RESEARCH_API}/runs/{run_id}/judges",
-        _restart_wait_deadline(),
+        _outage_wait_deadline(),
         json=request.model_dump(mode="json"),
     )
     run = _poll_run(client, run_id, timeout_seconds, _judge_pass_finished)
@@ -300,21 +300,21 @@ def judge_existing_runs(
 
 def fetch_run(client: httpx.Client, run_id: str) -> EvaluationRunResponse:
     response = _request_waiting_out_outage(
-        client, "GET", f"{RESEARCH_API}/runs/{run_id}", _restart_wait_deadline()
+        client, "GET", f"{RESEARCH_API}/runs/{run_id}", _outage_wait_deadline()
     )
     return EvaluationRunResponse.model_validate_json(response.content)
 
 
 def fetch_entries(client: httpx.Client, run_id: str) -> list[EvaluationRunEntryResponse]:
     response = _request_waiting_out_outage(
-        client, "GET", f"{RESEARCH_API}/runs/{run_id}/entries", _restart_wait_deadline()
+        client, "GET", f"{RESEARCH_API}/runs/{run_id}/entries", _outage_wait_deadline()
     )
     return EvaluationRunEntriesResponse.model_validate_json(response.content).entries
 
 
 def fetch_set_export(client: httpx.Client, set_id: str) -> EvaluationSetExportResponse:
     response = _request_waiting_out_outage(
-        client, "GET", f"{RESEARCH_API}/evaluation-sets/{set_id}/export", _restart_wait_deadline()
+        client, "GET", f"{RESEARCH_API}/evaluation-sets/{set_id}/export", _outage_wait_deadline()
     )
     return EvaluationSetExportResponse.model_validate_json(response.content)
 
@@ -413,8 +413,8 @@ def _request_waiting_out_outage(
         time.sleep(POLL_INTERVAL_SECONDS)
 
 
-def _restart_wait_deadline() -> float:
-    return time.monotonic() + RESTART_WAIT_SECONDS
+def _outage_wait_deadline() -> float:
+    return time.monotonic() + OUTAGE_WAIT_SECONDS
 
 
 def _judge_pass_finished(run: EvaluationRunResponse) -> bool:

@@ -178,17 +178,21 @@ def read_set(path: Path) -> EvaluationSetImportRequest:
     return EvaluationSetImportRequest.model_validate_json(path.read_text("utf-8"))
 
 
-def reference_outgrows_source(input_text: str, golden_summary: str) -> bool:
-    """A reference longer than half its source summarises more than the source holds: the source is a fragment."""
+def subset_name(set_name: str) -> str:
+    return f"e3-{set_name}-50"
+
+
+def reference_outgrows_input(input_text: str, golden_summary: str) -> bool:
+    """A reference longer than half its input text summarises more than the input holds: the input is a fragment."""
     return len(golden_summary.split()) > len(input_text.split()) / 2
 
 
-def _warn_about_fragment_sources(name: str, entries: list[EvaluationSetEntryImport]) -> None:
+def _warn_about_fragment_inputs(name: str, entries: list[EvaluationSetEntryImport]) -> None:
     for entry in entries:
-        if entry.golden_summary is not None and reference_outgrows_source(
+        if entry.golden_summary is not None and reference_outgrows_input(
             entry.input_text, entry.golden_summary
         ):
-            log.warning("reference longer than half its source", set=name, url=entry.url)
+            log.warning("input is a fragment of the referenced article", set=name, url=entry.url)
 
 
 def _assert_clean(name: str, entries: list[EvaluationSetEntryImport], excluded: set[str]) -> None:
@@ -268,7 +272,7 @@ def main() -> None:
 
     for name, entries in subsets.items():
         _assert_clean(name, entries, excluded)
-        _warn_about_fragment_sources(name, entries)
+        _warn_about_fragment_inputs(name, entries)
         _print_composition(name, name, entries)
         _print_composition(f"{name} smoke", name, smoke_subsets[name])
     if args.dry_run:
@@ -276,7 +280,7 @@ def main() -> None:
 
     for name, entries in subsets.items():
         language = "pl" if name == "psc" else "en"
-        write_set(subset_file(name), f"e3-{name}-50", language, entries)
+        write_set(subset_file(name), subset_name(name), language, entries)
         write_set(smoke_file(name), f"e3-smoke-{name}-12", language, smoke_subsets[name])
 
 

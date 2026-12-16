@@ -203,7 +203,7 @@ def _words(count: int) -> str:
 
 
 @pytest.mark.parametrize(
-    ("source_words", "reference_words", "outgrows"),
+    ("input_words", "reference_words", "outgrows"),
     [
         (51, 159, True),
         (100, 51, True),
@@ -213,12 +213,10 @@ def _words(count: int) -> str:
         (51, 25, False),
     ],
 )
-def test_a_reference_outgrows_its_source_only_above_half_the_source_words(
-    source_words: int, reference_words: int, outgrows: bool
+def test_a_reference_outgrows_its_input_only_above_half_the_input_words(
+    input_words: int, reference_words: int, outgrows: bool
 ) -> None:
-    result = build_e3_subsets.reference_outgrows_source(
-        _words(source_words), _words(reference_words)
-    )
+    result = build_e3_subsets.reference_outgrows_input(_words(input_words), _words(reference_words))
 
     assert result is outgrows
 
@@ -228,5 +226,5 @@ def test_reference_outgrowing_counts_words_split_on_any_whitespace() -> None:
     two_word_reference = "alpha   beta"
     three_word_reference = "alpha\nbeta  gamma"
 
-    assert build_e3_subsets.reference_outgrows_source(source, two_word_reference) is False
-    assert build_e3_subsets.reference_outgrows_source(source, three_word_reference) is True
+    assert build_e3_subsets.reference_outgrows_input(source, two_word_reference) is False
+    assert build_e3_subsets.reference_outgrows_input(source, three_word_reference) is True

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import tempfile
 import time
@@ -20,11 +21,22 @@ from app.services.calibration_files import REPO_ROOT
 from app.services.llm._base import SummaryOutput
 from app.services.llm.direct import prompt_with_params
 from app.services.llm.presets import SUMMARY_PRESETS
-from calibration.build_e3_subsets import read_set, set_data_dir, smoke_file, subset_file, write_set
+from calibration.build_e3_subsets import (
+    read_set,
+    set_data_dir,
+    smoke_file,
+    subset_file,
+    subset_name,
+    write_set,
+)
 
 log = structlog.get_logger(__name__)
 
 E3_SETS: tuple[str, ...] = ("cnn_dailymail", "curation", "gumsum", "psc")
+OPUS_SET_PREFIX = "e3-opus-"
+OPUS_SET_NAME = re.compile(  # e3-opus-e3-cnn_dailymail-50: spec e3, set cnn_dailymail, 50 entries
+    rf"^{OPUS_SET_PREFIX}(?P<spec>.+)-(?P<set>{'|'.join(E3_SETS)})-(?P<count>\d+)$"
+)
 SPEC_NAMES: list[str] = ["e3", *SUMMARY_PRESETS]
 RAW_DIR = REPO_ROOT / "data" / "opus_raw"
 GENERATOR_PROVIDER = "claude-code"
@@ -284,6 +296,18 @@ def generate(spec_name: str, per_set: int, claude_version: str) -> int:
     return sum(_generate_set(set_name, spec_name, per_set, claude_version) for set_name in E3_SETS)
 
 
+def opus_set_name(spec_name: str, set_name: str, count: int) -> str:
+    return f"{OPUS_SET_PREFIX}{spec_name}-{set_name}-{count}"
+
+
+def human_set_of(opus_set_name: str) -> str:
+    """The E3 set with the human references that an Opus set took its sources from."""
+    match = OPUS_SET_NAME.match(opus_set_name)
+    if match is None:
+        raise ValueError(f"{opus_set_name} is not an Opus set name")
+    return subset_name(match["set"])
+
+
 def opus_set_file(spec_name: str, set_name: str, count: int) -> Path:
     return set_data_dir(set_name) / f"evaluation_set_e3_opus_{spec_name}_{set_name}_{count}.json"
 
@@ -314,7 +338,7 @@ def build_sets(spec_name: str) -> list[Path]:
         ]
         path = opus_set_file(spec_name, set_name, len(entries))
         path.parent.mkdir(parents=True, exist_ok=True)
-        write_set(path, f"e3-opus-{spec_name}-{set_name}-{len(entries)}", language, entries)
+        write_set(path, opus_set_name(spec_name, set_name, len(entries)), language, entries)
         paths.append(path)
     return paths
 

@@ -201,7 +201,7 @@ e3-judge *args:
 e3-compare-judges *args:
     uv run python -m calibration.compare_judges {{args}}
 
-# E3: results per model and set with n and 95% intervals from one judge → e3_results.md and e3_results.csv
+# E3: results per model and set with n and 95% intervals from one judge, and paired differences between summary sources → e3_results.{md,csv}, e3_paired.{md,csv}
 [group('e3')]
 [working-directory('backend')]
 e3-results *args:

@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from statistics import fmean
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 import structlog
@@ -21,8 +21,9 @@ from app.schemas.evaluation_set_api import EvaluationSetExportResponse
 from app.schemas.judges import SummaryJudgement
 from app.services.metrics.fact_level_judges import MAIN_JUDGE
 from calibration.agreement_stats import cluster_bootstrap_interval
-from calibration.build_e3_subsets import reference_outgrows_source
+from calibration.build_e3_subsets import reference_outgrows_input
 from calibration.compare_judges import RunWithEntries, fetch_runs, run_model
+from calibration.opus_sets import OPUS_SET_PREFIX, human_set_of
 from calibration.run_grid import authenticated_client, fetch_set_export
 
 log = structlog.get_logger()
@@ -31,7 +32,6 @@ JUDGE_METRICS = ("faithfulness", "completeness", "conciseness", "coherence")
 REFERENCE_METRICS = ("rouge1", "rouge2", "rougeL", "meteor")
 PAIRED_METRICS = (*JUDGE_METRICS, *REFERENCE_METRICS)
 METRICS = (*PAIRED_METRICS, "words")
-OPUS_SET_PREFIX = "e3-opus-"
 HUMAN_GOLDEN = "golden (human)"
 OPUS_GOLDEN = "golden (Opus)"
 ALL_SETS = "all"
@@ -42,7 +42,8 @@ RESULTS_CSV = "e3_results.csv"
 PAIRED_MARKDOWN = "e3_paired.md"
 PAIRED_CSV = "e3_paired.csv"
 
-type EntryKey = tuple[str, str]  # (report set name, entry url): one source text
+type EntryKey = tuple[str, str]  # (report set name, entry url): one input text
+type GroupKey = tuple[str, str, str]  # (report set name, summary source, metric)
 
 
 @dataclass(frozen=True)
@@ -71,7 +72,7 @@ class PairedRow:
 @dataclass(frozen=True)
 class _JudgedSummary:
     report_set: str
-    source: str  # the run's provider:model, or a golden label
+    summary_source: str  # the run's provider:model, or a golden label
     url: str
     values: dict[str, float]  # metric -> value; a metric without a usable value is absent
 
@@ -79,24 +80,27 @@ class _JudgedSummary:
 def result_rows(
     runs: list[RunWithEntries],
     judge_model: str,
-    truncated_sources: frozenset[EntryKey] = frozenset(),
+    fragment_inputs: frozenset[EntryKey] = frozenset(),
 ) -> list[ResultRow]:
-    """One row per set x summary source x metric; with truncated sources also the same rows without them."""
-    values: dict[tuple[str, str, str], list[float]] = defaultdict(list)
+    """One row per set x summary source x metric; with fragment inputs also the same rows without them."""
+    values: dict[GroupKey, list[float]] = defaultdict(list)
     for summary in _judged_summaries(runs, judge_model):
-        for set_name in _report_sets(summary, truncated_sources):
+        for set_name in _report_sets(summary, fragment_inputs):
             for metric, value in summary.values.items():
-                values[(set_name, summary.source, metric)].append(value)
-    return [_result_row(key, group_values) for key, group_values in sorted(values.items())]
+                values[(set_name, summary.summary_source, metric)].append(value)
+    return [
+        ResultRow(set_name, summary_source, metric, *_estimate(group_values))
+        for (set_name, summary_source, metric), group_values in sorted(values.items())
+    ]
 
 
 def paired_rows(
     runs: list[RunWithEntries],
     judge_model: str,
-    truncated_sources: frozenset[EntryKey] = frozenset(),
+    fragment_inputs: frozenset[EntryKey] = frozenset(),
 ) -> list[PairedRow]:
-    """Mean difference of every pair of summary sources over the entries both have, pooled over all sets."""
-    values_by_entry = _values_by_entry(runs, judge_model, truncated_sources)
+    """Mean difference of every pair of summary sources over the entries both have, in the pooled sets only: all, and all (full sources)."""
+    values_by_entry = _values_by_entry(runs, judge_model, fragment_inputs)
     set_names = sorted({set_name for set_name, _, _ in values_by_entry})
     sources = sorted({source for _, source, _ in values_by_entry})
     rows: list[PairedRow] = []
@@ -108,7 +112,7 @@ def paired_rows(
         shared = sorted(first_values.keys() & second_values.keys())
         if shared:
             differences = [first_values[key] - second_values[key] for key in shared]
-            rows.append(_paired_row(set_name, first, second, metric, differences))
+            rows.append(PairedRow(set_name, first, second, metric, *_estimate(differences)))
     return rows
 
 
@@ -122,16 +126,16 @@ def write_results(data_dir: Path, results: list[ResultRow], paired: list[PairedR
     return [markdown_path, csv_path, paired_markdown_path, paired_csv_path]
 
 
-def truncated_sources_of(
+def fragment_inputs_of(
     evaluation_sets: list[EvaluationSetExportResponse],
 ) -> frozenset[EntryKey]:
-    """Entries whose human reference outgrows the source: the source is a fragment of the summarised article."""
+    """Entries whose human reference outgrows the input text: the input is a fragment of the summarised article."""
     return frozenset(
         (evaluation_set.name, entry.url)
         for evaluation_set in evaluation_sets
         for entry in evaluation_set.entries
         if entry.golden_summary is not None
-        and reference_outgrows_source(entry.input_text, entry.golden_summary)
+        and reference_outgrows_input(entry.input_text, entry.golden_summary)
     )
 
 
@@ -144,7 +148,7 @@ def _judged_summaries(runs: list[RunWithEntries], judge_model: str) -> Iterator[
     for run_with_entries in runs:
         set_name = run_with_entries.run.evaluation_set_name
         is_opus_set = set_name.startswith(OPUS_SET_PREFIX)
-        report_set = set_name.removeprefix(OPUS_SET_PREFIX)
+        report_set = human_set_of(set_name) if is_opus_set else set_name
         golden_label = OPUS_GOLDEN if is_opus_set else HUMAN_GOLDEN
         model = run_model(run_with_entries.run)
         for entry in run_with_entries.entries:
@@ -194,35 +198,39 @@ def _judge_values(judgements: list[SummaryJudgement], judge_model: str) -> dict[
     return {}
 
 
-def _report_sets(summary: _JudgedSummary, truncated_sources: frozenset[EntryKey]) -> list[str]:
-    """Its own set and all, plus the full-sources views of both unless its source is truncated."""
+def _report_sets(summary: _JudgedSummary, fragment_inputs: frozenset[EntryKey]) -> list[str]:
+    """Its own set and all, plus the full-sources views unless its input is a fragment.
+
+    A set gets its full-sources view only when it has a fragment input; all gets one when any set does.
+    """
     report_sets = [summary.report_set, ALL_SETS]
-    if (summary.report_set, summary.url) in truncated_sources:
+    if (summary.report_set, summary.url) in fragment_inputs:
         return report_sets
-    if any(report_set == summary.report_set for report_set, _ in truncated_sources):
+    set_has_fragments = any(set_name == summary.report_set for set_name, _ in fragment_inputs)
+    if set_has_fragments:
         report_sets.append(summary.report_set + FULL_SOURCES_SUFFIX)
-    if truncated_sources:
+    if fragment_inputs:
         report_sets.append(ALL_SETS_FULL_SOURCES)
     return report_sets
 
 
 def _values_by_entry(
-    runs: list[RunWithEntries], judge_model: str, truncated_sources: frozenset[EntryKey]
-) -> dict[tuple[str, str, str], dict[EntryKey, float]]:
+    runs: list[RunWithEntries], judge_model: str, fragment_inputs: frozenset[EntryKey]
+) -> dict[GroupKey, dict[EntryKey, float]]:
     """(pooled set, summary source, metric) -> value per entry; ValueError on two summaries of one source for one entry."""
     values_by_entry: dict[tuple[str, str, str], dict[EntryKey, float]] = defaultdict(dict)
     for summary in _judged_summaries(runs, judge_model):
         entry_key = (summary.report_set, summary.url)
         set_names = [
             set_name
-            for set_name in _report_sets(summary, truncated_sources)
+            for set_name in _report_sets(summary, fragment_inputs)
             if set_name in (ALL_SETS, ALL_SETS_FULL_SOURCES)
         ]
         paired_values = {m: v for m, v in summary.values.items() if m in PAIRED_METRICS}
         for set_name, (metric, value) in itertools.product(set_names, paired_values.items()):
-            entry_values = values_by_entry[(set_name, summary.source, metric)]
+            entry_values = values_by_entry[(set_name, summary.summary_source, metric)]
             if entry_key in entry_values:
-                raise ValueError(f"two summaries of {summary.source} for {entry_key}")
+                raise ValueError(f"two summaries of {summary.summary_source} for {entry_key}")
             entry_values[entry_key] = value
     return values_by_entry
 
@@ -231,22 +239,21 @@ def _word_count(text: str) -> int:
     return len(text.split())
 
 
-def _estimate(values: list[float]) -> tuple[float, int, float | None, float | None]:
+class _Estimate(NamedTuple):
+    """The last four fields of ResultRow and PairedRow, in their order."""
+
+    mean: float
+    n: int
+    ci_low: float | None
+    ci_high: float | None
+
+
+def _estimate(values: list[float]) -> _Estimate:
     """Mean, n and the 95% bootstrap interval (None below two values)."""
     interval = cluster_bootstrap_interval(values, fmean)
     if interval is None:
-        return fmean(values), len(values), None, None
-    return fmean(values), len(values), interval[0], interval[1]
-
-
-def _result_row(key: tuple[str, str, str], group_values: list[float]) -> ResultRow:
-    return ResultRow(*key, *_estimate(group_values))
-
-
-def _paired_row(
-    set_name: str, first: str, second: str, metric: str, differences: list[float]
-) -> PairedRow:
-    return PairedRow(set_name, first, second, metric, *_estimate(differences))
+        return _Estimate(fmean(values), len(values), None, None)
+    return _Estimate(fmean(values), len(values), interval[0], interval[1])
 
 
 # --- files ---------------------------------------------------------------------------------------
@@ -368,12 +375,12 @@ def main() -> None:
         raise SystemExit("set CALIBRATION_DATA_DIR")
     client = authenticated_client(args.api_url, settings.auth_secret.get_secret_value())
     runs = fetch_runs(client, args.runs)
-    truncated = truncated_sources_of(_fetch_human_reference_sets(client, runs))
-    log.info("truncated sources found", entries=len(truncated))
+    fragment_inputs = fragment_inputs_of(_fetch_human_reference_sets(client, runs))
+    log.info("fragment inputs found", entries=len(fragment_inputs))
     paths = write_results(
         settings.calibration_data_dir,
-        result_rows(runs, args.judge, truncated),
-        paired_rows(runs, args.judge, truncated),
+        result_rows(runs, args.judge, fragment_inputs),
+        paired_rows(runs, args.judge, fragment_inputs),
     )
     log.info("e3 results written", paths=[str(path) for path in paths])
 

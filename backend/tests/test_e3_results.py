@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.schemas.evaluation_run_api import EvaluationRunEntryResponse, EvaluationRunResponse
+from app.schemas.evaluation_set_api import EvaluationSetEntryImport, EvaluationSetExportResponse
 from app.schemas.judges import (
     AlignmentJudgement,
     CoherenceJudgement,
@@ -597,7 +598,19 @@ def test_the_same_entry_id_in_two_sets_gives_two_references() -> None:
 # ---------------------------------------------------------------- Opus sets
 
 
-def _opus_run(model: str = MODEL_A, run_id: str = "run-opus") -> RunWithEntries:
+def _opus_set_name(human_set_name: str = SET_CNN, spec_name: str = "e3", count: int = 50) -> str:
+    """The name opus_sets.build_sets gives the Opus set of a human set: e3-opus-<spec>-<set>-<count>."""
+    set_name = human_set_name.removeprefix("e3-").rsplit("-", 1)[0]
+    return f"{OPUS_PREFIX}{spec_name}-{set_name}-{count}"
+
+
+def _opus_run(
+    model: str = MODEL_A,
+    run_id: str = "run-opus",
+    set_name: str = SET_CNN,
+    spec_name: str = "e3",
+    count: int = 50,
+) -> RunWithEntries:
     entries = [
         _entry(
             "e1",
@@ -607,7 +620,12 @@ def _opus_run(model: str = MODEL_A, run_id: str = "run-opus") -> RunWithEntries:
             golden_judges=[_judgement(faithfulness=0.9)],
         )
     ]
-    return _run(entries, set_name=f"{OPUS_PREFIX}{SET_CNN}", model=model, run_id=run_id)
+    return _run(
+        entries,
+        set_name=_opus_set_name(set_name, spec_name, count),
+        model=model,
+        run_id=run_id,
+    )
 
 
 def test_opus_set_references_are_labelled_golden_opus_under_the_matching_e3_set_name() -> None:
@@ -648,6 +666,30 @@ def test_opus_and_human_references_of_one_set_are_reported_side_by_side() -> Non
     assert _only(rows, HUMAN_LABEL, "faithfulness", SET_CNN).mean == pytest.approx(0.3)
     assert _only(rows, OPUS_LABEL, "faithfulness", SET_CNN).mean == pytest.approx(0.9)
     assert _only(rows, MODEL_A, "faithfulness", SET_CNN).mean == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    ("spec_name", "count"),
+    [("e3", 50), ("facts", 48), ("key_points", 12), ("one_sentence", 50)],
+)
+def test_opus_references_of_any_spec_are_reported_under_the_human_set_name(
+    spec_name: str, count: int
+) -> None:
+    rows = result_rows([_opus_run(spec_name=spec_name, count=count)], JUDGE)
+
+    faithfulness = _only(rows, OPUS_LABEL, "faithfulness", SET_CNN)
+    assert faithfulness.mean == pytest.approx(0.9)
+    assert {row.set_name for row in rows} == {SET_CNN, "all"}
+
+
+def test_opus_references_of_two_specs_of_one_set_are_reported_under_one_set_name() -> None:
+    facts = _opus_run(spec_name="facts", count=48, run_id="run-facts")
+    topics = _opus_run(spec_name="topics", count=50, run_id="run-topics")
+
+    rows = result_rows([facts, topics], JUDGE)
+
+    assert {row.set_name for row in rows} == {SET_CNN, "all"}
+    assert _only(rows, OPUS_LABEL, "faithfulness", SET_CNN).n == 2
 
 
 # ---------------------------------------------------------------- confidence interval
@@ -786,39 +828,86 @@ def _scored_entry(
 
 
 def _opus_run_of(
-    entries: list[EvaluationRunEntryResponse], set_name: str = SET_CNN, run_id: str = "run-opus"
+    entries: list[EvaluationRunEntryResponse],
+    set_name: str = SET_CNN,
+    run_id: str = "run-opus",
+    spec_name: str = "e3",
+    count: int = 50,
 ) -> RunWithEntries:
-    return _run(entries, set_name=f"{OPUS_PREFIX}{set_name}", model=OPUS_GENERATOR, run_id=run_id)
+    return _run(
+        entries,
+        set_name=_opus_set_name(set_name, spec_name, count),
+        model=OPUS_GENERATOR,
+        run_id=run_id,
+    )
 
 
-def test_without_truncated_sources_the_rows_are_the_same_and_have_no_full_sources_rows() -> None:
+def _export_entry(url: str, input_words: int, reference_words: int) -> EvaluationSetEntryImport:
+    return EvaluationSetEntryImport(
+        input_text=" ".join(["word"] * input_words),
+        golden_summary=" ".join(["ref"] * reference_words),
+        title="T",
+        url=url,
+    )
+
+
+def test_fragment_inputs_are_the_entries_whose_reference_outgrows_the_input_text() -> None:
+    evaluation_sets = [
+        EvaluationSetExportResponse(
+            name=SET_CNN,
+            language="en",
+            entries=[
+                _export_entry(_url("whole"), input_words=100, reference_words=50),
+                _export_entry(_url("fragment"), input_words=100, reference_words=51),
+            ],
+        ),
+        EvaluationSetExportResponse(
+            name=SET_GUMSUM,
+            language="en",
+            entries=[_export_entry(_url("fragment"), input_words=10, reference_words=6)],
+        ),
+    ]
+
+    fragment_inputs = e3_results.fragment_inputs_of(evaluation_sets)
+
+    assert fragment_inputs == {(SET_CNN, _url("fragment")), (SET_GUMSUM, _url("fragment"))}
+
+
+def test_an_entry_without_a_reference_is_not_a_fragment_input() -> None:
+    entry = EvaluationSetEntryImport(input_text="one two", golden_summary=None, title="T", url="u")
+    evaluation_set = EvaluationSetExportResponse(name=SET_CNN, language="en", entries=[entry])
+
+    assert e3_results.fragment_inputs_of([evaluation_set]) == frozenset()
+
+
+def test_without_fragment_inputs_the_rows_are_the_same_and_have_no_full_sources_rows() -> None:
     runs = [
         _run([_scored_entry("e1", 0.2, 0.5), _scored_entry("e2", 0.6, 0.7)]),
         _opus_run_of([_scored_entry("e1", 0.1, 0.9)]),
     ]
 
-    rows = result_rows(runs, JUDGE, frozenset())
+    rows = result_rows(runs, JUDGE, fragment_inputs=frozenset())
 
     assert rows == result_rows(runs, JUDGE)
     assert [row for row in rows if "(full sources)" in row.set_name] == []
 
 
-def test_a_truncated_source_is_left_out_of_the_full_sources_row_of_an_ai_summary_source() -> None:
+def test_a_fragment_input_is_left_out_of_the_full_sources_row_of_an_ai_summary_source() -> None:
     entries = [_scored_entry("e1", 0.2), _scored_entry("e2", 0.4), _scored_entry("e3", 0.9)]
-    truncated = frozenset({(SET_CNN, _url("e3"))})
+    fragment_inputs = frozenset({(SET_CNN, _url("e3"))})
 
-    rows = result_rows([_run(entries)], JUDGE, truncated)
+    rows = result_rows([_run(entries)], JUDGE, fragment_inputs=fragment_inputs)
 
     full = _only(rows, MODEL_A, "faithfulness", f"{SET_CNN}{FULL_SOURCES_SUFFIX}")
     assert full.n == 2
     assert full.mean == pytest.approx(0.3)
 
 
-def test_the_plain_rows_keep_the_truncated_sources() -> None:
+def test_the_plain_rows_keep_the_fragment_inputs() -> None:
     entries = [_scored_entry("e1", 0.2), _scored_entry("e2", 0.4), _scored_entry("e3", 0.9)]
-    truncated = frozenset({(SET_CNN, _url("e3"))})
+    fragment_inputs = frozenset({(SET_CNN, _url("e3"))})
 
-    rows = result_rows([_run(entries)], JUDGE, truncated)
+    rows = result_rows([_run(entries)], JUDGE, fragment_inputs=fragment_inputs)
 
     plain = _only(rows, MODEL_A, "faithfulness", SET_CNN)
     assert plain.n == 3
@@ -828,9 +917,9 @@ def test_the_plain_rows_keep_the_truncated_sources() -> None:
 
 def test_a_full_sources_row_exists_for_every_metric_of_the_summary_source() -> None:
     entries = [_scored_entry("e1", 0.2), _scored_entry("e2", 0.4)]
-    truncated = frozenset({(SET_CNN, _url("e2"))})
+    fragment_inputs = frozenset({(SET_CNN, _url("e2"))})
 
-    rows = result_rows([_run(entries)], JUDGE, truncated)
+    rows = result_rows([_run(entries)], JUDGE, fragment_inputs=fragment_inputs)
 
     full_set = f"{SET_CNN}{FULL_SOURCES_SUFFIX}"
     assert {
@@ -841,23 +930,23 @@ def test_a_full_sources_row_exists_for_every_metric_of_the_summary_source() -> N
 
 def test_a_full_sources_row_with_one_summary_has_no_interval() -> None:
     entries = [_scored_entry("e1", 0.2), _scored_entry("e2", 0.4)]
-    truncated = frozenset({(SET_CNN, _url("e2"))})
+    fragment_inputs = frozenset({(SET_CNN, _url("e2"))})
 
-    rows = result_rows([_run(entries)], JUDGE, truncated)
+    rows = result_rows([_run(entries)], JUDGE, fragment_inputs=fragment_inputs)
 
     full = _only(rows, MODEL_A, "faithfulness", f"{SET_CNN}{FULL_SOURCES_SUFFIX}")
     assert (full.ci_low, full.ci_high) == (None, None)
 
 
-def test_a_truncated_source_is_left_out_of_the_full_sources_row_of_the_human_golden() -> None:
+def test_a_fragment_input_is_left_out_of_the_full_sources_row_of_the_human_golden() -> None:
     entries = [
         _scored_entry("e1", 0.5, golden_faithfulness=0.2),
         _scored_entry("e2", 0.5, golden_faithfulness=0.4),
         _scored_entry("e3", 0.5, golden_faithfulness=0.9),
     ]
-    truncated = frozenset({(SET_CNN, _url("e3"))})
+    fragment_inputs = frozenset({(SET_CNN, _url("e3"))})
 
-    rows = result_rows([_run(entries)], JUDGE, truncated)
+    rows = result_rows([_run(entries)], JUDGE, fragment_inputs=fragment_inputs)
 
     full_set = f"{SET_CNN}{FULL_SOURCES_SUFFIX}"
     assert _only(rows, HUMAN_LABEL, "faithfulness", full_set).n == 2
@@ -866,15 +955,15 @@ def test_a_truncated_source_is_left_out_of_the_full_sources_row_of_the_human_gol
     assert _only(rows, HUMAN_LABEL, "faithfulness", SET_CNN).n == 3
 
 
-def test_a_truncated_source_is_left_out_of_the_full_sources_row_of_the_opus_golden() -> None:
+def test_a_fragment_input_is_left_out_of_the_full_sources_row_of_the_opus_golden() -> None:
     opus_entries = [
         _scored_entry("e1", 0.5, golden_faithfulness=0.1),
         _scored_entry("e2", 0.5, golden_faithfulness=0.3),
         _scored_entry("e3", 0.5, golden_faithfulness=0.8),
     ]
-    truncated = frozenset({(SET_CNN, _url("e3"))})
+    fragment_inputs = frozenset({(SET_CNN, _url("e3"))})
 
-    rows = result_rows([_opus_run_of(opus_entries)], JUDGE, truncated)
+    rows = result_rows([_opus_run_of(opus_entries)], JUDGE, fragment_inputs=fragment_inputs)
 
     full = _only(rows, OPUS_LABEL, "faithfulness", f"{SET_CNN}{FULL_SOURCES_SUFFIX}")
     assert full.n == 2
@@ -894,16 +983,16 @@ def test_the_full_sources_row_of_a_reference_counts_it_once_however_many_runs_sh
         _run(entries(), model=MODEL_A, run_id="run-1"),
         _run(entries(), model=MODEL_B, run_id="run-2"),
     ]
-    truncated = frozenset({(SET_CNN, _url("e3"))})
+    fragment_inputs = frozenset({(SET_CNN, _url("e3"))})
 
-    rows = result_rows(runs, JUDGE, truncated)
+    rows = result_rows(runs, JUDGE, fragment_inputs=fragment_inputs)
 
     full_set = f"{SET_CNN}{FULL_SOURCES_SUFFIX}"
     assert _only(rows, HUMAN_LABEL, "faithfulness", full_set).n == 2
     assert _only(rows, MODEL_A, "faithfulness", full_set).n == 2
 
 
-def test_a_set_without_a_truncated_source_gets_no_full_sources_rows() -> None:
+def test_a_set_without_a_fragment_input_gets_no_full_sources_rows() -> None:
     runs = [
         _run(
             [_scored_entry("e1", 0.2), _scored_entry("e2", 0.4)], set_name=SET_CNN, run_id="run-1"
@@ -914,15 +1003,15 @@ def test_a_set_without_a_truncated_source_gets_no_full_sources_rows() -> None:
             run_id="run-2",
         ),
     ]
-    truncated = frozenset({(SET_CNN, _url("e2"))})
+    fragment_inputs = frozenset({(SET_CNN, _url("e2"))})
 
-    rows = result_rows(runs, JUDGE, truncated)
+    rows = result_rows(runs, JUDGE, fragment_inputs=fragment_inputs)
 
     assert [row for row in rows if row.set_name == f"{SET_GUMSUM}{FULL_SOURCES_SUFFIX}"] == []
     assert _row(rows, MODEL_A, "faithfulness", f"{SET_CNN}{FULL_SOURCES_SUFFIX}") is not None
 
 
-def test_a_truncated_source_of_one_set_does_not_touch_the_same_url_in_another_set() -> None:
+def test_a_fragment_input_of_one_set_does_not_touch_the_same_url_in_another_set() -> None:
     runs = [
         _run(
             [_scored_entry("e1", 0.2), _scored_entry("e2", 0.4)], set_name=SET_CNN, run_id="run-1"
@@ -933,16 +1022,16 @@ def test_a_truncated_source_of_one_set_does_not_touch_the_same_url_in_another_se
             run_id="run-2",
         ),
     ]
-    truncated = frozenset({(SET_GUMSUM, _url("e1"))})
+    fragment_inputs = frozenset({(SET_GUMSUM, _url("e1"))})
 
-    rows = result_rows(runs, JUDGE, truncated)
+    rows = result_rows(runs, JUDGE, fragment_inputs=fragment_inputs)
 
     assert _only(rows, MODEL_A, "faithfulness", f"{SET_GUMSUM}{FULL_SOURCES_SUFFIX}").n == 1
     assert [row for row in rows if row.set_name == f"{SET_CNN}{FULL_SOURCES_SUFFIX}"] == []
 
 
 def test_the_all_full_sources_row_pools_the_full_view_of_every_set() -> None:
-    # CNN keeps 2 of 3 summaries (0.0, 0.0); GUMSUM has no truncated source and contributes both (1.0, 1.0)
+    # CNN keeps 2 of 3 summaries (0.0, 0.0); GUMSUM has no fragment_inputs source and contributes both (1.0, 1.0)
     runs = [
         _run(
             [_scored_entry("e1", 0.0), _scored_entry("e2", 0.0), _scored_entry("e3", 1.0)],
@@ -955,9 +1044,9 @@ def test_the_all_full_sources_row_pools_the_full_view_of_every_set() -> None:
             run_id="run-2",
         ),
     ]
-    truncated = frozenset({(SET_CNN, _url("e3"))})
+    fragment_inputs = frozenset({(SET_CNN, _url("e3"))})
 
-    rows = result_rows(runs, JUDGE, truncated)
+    rows = result_rows(runs, JUDGE, fragment_inputs=fragment_inputs)
 
     pooled_full = _only(rows, MODEL_A, "faithfulness", ALL_FULL_SOURCES)
     assert pooled_full.n == 4
@@ -973,9 +1062,9 @@ def test_the_all_full_sources_row_covers_references_too() -> None:
         _scored_entry("e2", 0.5, golden_faithfulness=0.4),
         _scored_entry("e3", 0.5, golden_faithfulness=0.9),
     ]
-    truncated = frozenset({(SET_CNN, _url("e3"))})
+    fragment_inputs = frozenset({(SET_CNN, _url("e3"))})
 
-    rows = result_rows([_run(entries)], JUDGE, truncated)
+    rows = result_rows([_run(entries)], JUDGE, fragment_inputs=fragment_inputs)
 
     pooled_full = _only(rows, HUMAN_LABEL, "faithfulness", ALL_FULL_SOURCES)
     assert pooled_full.n == 2
@@ -1277,6 +1366,23 @@ def test_the_opus_and_the_human_golden_of_one_entry_are_paired() -> None:
     assert pair.mean_difference == pytest.approx(0.3)
 
 
+def test_the_model_summary_pairs_with_the_opus_golden_of_a_preset_spec_set() -> None:
+    runs = [
+        _run([_scored_entry("e1", 0.7), _scored_entry("e2", 0.5)], model=MODEL_A, run_id="run-a"),
+        _opus_run_of(
+            [_scored_entry("e1", 0.1, 0.9), _scored_entry("e2", 0.1, 0.8)],
+            spec_name="facts",
+            count=48,
+        ),
+    ]
+
+    rows = e3_results.paired_rows(runs, JUDGE)
+
+    pair = _only_paired(rows, OPUS_LABEL, MODEL_A, "faithfulness")
+    assert pair.n == 2
+    assert pair.mean_difference == pytest.approx(0.25)
+
+
 def test_summaries_of_runs_on_opus_sets_are_not_a_paired_source() -> None:
     runs = [
         _run([_scored_entry("e1", 0.7)], model=MODEL_A, run_id="run-a"),
@@ -1408,7 +1514,7 @@ def test_paired_rows_are_the_same_on_every_call() -> None:
     assert e3_results.paired_rows(runs, JUDGE) == e3_results.paired_rows(runs, JUDGE)
 
 
-def test_without_truncated_sources_there_is_no_full_sources_pair() -> None:
+def test_without_fragment_inputs_there_is_no_full_sources_pair() -> None:
     runs = _two_models_run([0.9, 0.2], [0.5, 0.4])
 
     rows = e3_results.paired_rows(runs, JUDGE, frozenset())
@@ -1416,13 +1522,13 @@ def test_without_truncated_sources_there_is_no_full_sources_pair() -> None:
     assert {row.set_name for row in rows} == {"all"}
 
 
-def test_the_all_full_sources_pair_leaves_out_truncated_entries_and_the_all_pair_keeps_them() -> (
+def test_the_all_full_sources_pair_leaves_out_fragment_input_entries_and_the_all_pair_keeps_them() -> (
     None
 ):
     runs = _two_models_run([0.9, 0.1, 0.5], [0.5, 0.5, 0.5])
-    truncated = frozenset({(SET_CNN, _url("e2"))})
+    fragment_inputs = frozenset({(SET_CNN, _url("e2"))})
 
-    rows = e3_results.paired_rows(runs, JUDGE, truncated)
+    rows = e3_results.paired_rows(runs, JUDGE, fragment_inputs=fragment_inputs)
 
     assert {row.set_name for row in rows} == {"all", ALL_FULL_SOURCES}
     everything = _only_paired(rows, MODEL_A, MODEL_B, "faithfulness", "all")
@@ -1433,7 +1539,7 @@ def test_the_all_full_sources_pair_leaves_out_truncated_entries_and_the_all_pair
     assert full.mean_difference == pytest.approx(0.2)
 
 
-def test_the_all_full_sources_pair_leaves_out_a_truncated_entry_of_the_goldens_too() -> None:
+def test_the_all_full_sources_pair_leaves_out_a_fragment_input_entry_of_the_goldens_too() -> None:
     runs = [
         _run(
             [_scored_entry("e1", 0.5, golden_faithfulness=0.6), _scored_entry("e2", 0.5, 0.2)],
@@ -1442,9 +1548,9 @@ def test_the_all_full_sources_pair_leaves_out_a_truncated_entry_of_the_goldens_t
         ),
         _opus_run_of([_scored_entry("e1", 0.5, 0.9), _scored_entry("e2", 0.5, 0.1)]),
     ]
-    truncated = frozenset({(SET_CNN, _url("e2"))})
+    fragment_inputs = frozenset({(SET_CNN, _url("e2"))})
 
-    rows = e3_results.paired_rows(runs, JUDGE, truncated)
+    rows = e3_results.paired_rows(runs, JUDGE, fragment_inputs=fragment_inputs)
 
     full = _only_paired(rows, OPUS_LABEL, HUMAN_LABEL, "faithfulness", ALL_FULL_SOURCES)
     assert full.n == 1
@@ -1544,8 +1650,8 @@ def test_the_results_csv_carries_the_mean_and_n_of_each_row(tmp_path: Path) -> N
 
 
 def test_the_results_csv_has_the_full_sources_rows(tmp_path: Path) -> None:
-    truncated = frozenset({(SET_CNN, _url("e2"))})
-    rows = result_rows(_sample_runs(), JUDGE, truncated)
+    fragment_inputs = frozenset({(SET_CNN, _url("e2"))})
+    rows = result_rows(_sample_runs(), JUDGE, fragment_inputs=fragment_inputs)
 
     e3_results.write_results(tmp_path, rows, _sample_paired_rows())
 

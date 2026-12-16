@@ -762,3 +762,52 @@ def test_opus_set_file_lives_in_data_for_english_and_data_psc_for_polish() -> No
     assert english.name == "evaluation_set_e3_opus_facts_gumsum_12.json"
     assert polish.name == "evaluation_set_e3_opus_facts_psc_12.json"
     assert polish.parent == english.parent / "psc"
+
+
+# --- human_set_of ---
+
+
+@pytest.mark.parametrize(
+    ("opus_set_name", "human_set_name"),
+    [
+        pytest.param("e3-opus-e3-cnn_dailymail-50", "e3-cnn_dailymail-50", id="e3-spec"),
+        pytest.param("e3-opus-facts-gumsum-48", "e3-gumsum-50", id="preset-and-fewer-entries"),
+        pytest.param(
+            "e3-opus-key_points-curation-50",  # gitleaks:allow
+            "e3-curation-50",
+            id="underscore-in-spec",
+        ),
+        pytest.param("e3-opus-one_sentence-psc-12", "e3-psc-50", id="underscore-and-small-count"),
+    ],
+)
+def test_human_set_of_names_the_human_set_with_the_same_set_name(
+    opus_set_name: str, human_set_name: str
+) -> None:
+    assert opus_sets.human_set_of(opus_set_name) == human_set_name
+
+
+@pytest.mark.parametrize("set_name", ["cnn_dailymail", "psc"])
+@pytest.mark.parametrize("spec_name", ["e3", *SUMMARY_PRESETS])
+def test_human_set_of_inverts_the_name_build_sets_gives_a_set(
+    spec_name: str,
+    set_name: str,
+    source_sets: dict[str, list[str]],
+    claude_calls: list[OpusPrompt],
+    opus_outputs: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _only_sets(monkeypatch, set_name)
+    generate(spec_name, 3, CLAUDE_VERSION)
+
+    (path,) = build_sets(spec_name)
+
+    assert opus_sets.human_set_of(_built(path).name) == f"e3-{set_name}-50"
+
+
+@pytest.mark.parametrize(
+    "not_an_opus_set",
+    ["e3-cnn_dailymail-50", "e3-smoke-psc-12", "e3-opus-facts-unknown_set-10", "", "opus"],
+)
+def test_human_set_of_rejects_a_name_that_is_not_an_opus_set(not_an_opus_set: str) -> None:
+    with pytest.raises(ValueError):
+        opus_sets.human_set_of(not_an_opus_set)

@@ -240,7 +240,7 @@ def start_run(
         processing_strategy=strategy,
         language=evaluation_set.language,
     )
-    response = _request_waiting_out_restart(
+    response = _request_waiting_out_outage(
         client,
         "POST",
         f"{RESEARCH_API}/evaluation-sets/{evaluation_set.evaluation_set_id}/runs",
@@ -266,7 +266,7 @@ def run_judges(
 ) -> JudgePassMetrics:
     """POST /runs/{id}/judges and poll aggregate_metrics.judges until it finishes."""
     request = JudgesRequest(judge_model=judge_model, calibrated_judges_only=calibrated_judges_only)
-    _request_waiting_out_restart(
+    _request_waiting_out_outage(
         client,
         "POST",
         f"{RESEARCH_API}/runs/{run_id}/judges",
@@ -299,21 +299,21 @@ def judge_existing_runs(
 
 
 def fetch_run(client: httpx.Client, run_id: str) -> EvaluationRunResponse:
-    response = _request_waiting_out_restart(
+    response = _request_waiting_out_outage(
         client, "GET", f"{RESEARCH_API}/runs/{run_id}", _restart_wait_deadline()
     )
     return EvaluationRunResponse.model_validate_json(response.content)
 
 
 def fetch_entries(client: httpx.Client, run_id: str) -> list[EvaluationRunEntryResponse]:
-    response = _request_waiting_out_restart(
+    response = _request_waiting_out_outage(
         client, "GET", f"{RESEARCH_API}/runs/{run_id}/entries", _restart_wait_deadline()
     )
     return EvaluationRunEntriesResponse.model_validate_json(response.content).entries
 
 
 def fetch_set_export(client: httpx.Client, set_id: str) -> EvaluationSetExportResponse:
-    response = _request_waiting_out_restart(
+    response = _request_waiting_out_outage(
         client, "GET", f"{RESEARCH_API}/evaluation-sets/{set_id}/export", _restart_wait_deadline()
     )
     return EvaluationSetExportResponse.model_validate_json(response.content)
@@ -367,7 +367,7 @@ def _poll_run(
 ) -> EvaluationRunResponse:
     deadline = time.monotonic() + timeout_seconds
     while True:
-        response = _request_waiting_out_restart(
+        response = _request_waiting_out_outage(
             client, "GET", f"{RESEARCH_API}/runs/{run_id}", deadline
         )
         run = EvaluationRunResponse.model_validate_json(response.content)
@@ -378,7 +378,7 @@ def _poll_run(
         time.sleep(POLL_INTERVAL_SECONDS)
 
 
-def _request_waiting_out_restart(
+def _request_waiting_out_outage(
     client: httpx.Client,
     method: Literal["GET", "POST"],
     path: str,

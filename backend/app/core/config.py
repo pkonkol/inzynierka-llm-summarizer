@@ -108,6 +108,7 @@ class Settings(BaseSettings):
         "ollama": [  # "<tag>-thinking" is a local `ollama cp` alias of "<tag>" (it cannot be pulled); list it in OLLAMA_THINKING_MODELS, or it runs without reasoning like "<tag>"
             "qwen3.8:27b",
             "qwen3.8:27b-thinking",
+            "qwen4:35b-a3b-q4_K_M",
             "qwen3.5:0.8b",
             "qwen3.5:2b",
             "qwen3.5:4b",

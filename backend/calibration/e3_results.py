@@ -32,6 +32,7 @@ JUDGE_METRICS = ("faithfulness", "completeness", "conciseness", "coherence")
 REFERENCE_METRICS = ("rouge1", "rouge2", "rougeL", "meteor")
 PAIRED_METRICS = (*JUDGE_METRICS, *REFERENCE_METRICS)
 METRICS = (*PAIRED_METRICS, "words")
+GOLDEN_LABEL_PREFIX = "golden ("
 HUMAN_GOLDEN = "golden (human)"
 OPUS_GOLDEN = "golden (Opus)"
 E3_SPEC = "e3"
@@ -108,7 +109,7 @@ def paired_rows(
     """Mean difference of every pair of summary sources over the entries both have, in the pooled sets only: all, and all (full sources)."""
     values_by_entry = _values_by_entry(runs, judge_model, fragment_inputs)
     set_names = sorted({set_name for set_name, _, _ in values_by_entry})
-    sources = sorted({source for _, source, _ in values_by_entry})
+    sources = _in_pair_order({source for _, source, _ in values_by_entry})
     rows: list[PairedRow] = []
     for set_name, (first, second), metric in itertools.product(
         set_names, itertools.combinations(sources, 2), PAIRED_METRICS
@@ -131,6 +132,13 @@ def paired_rows(
             )
             rows.append(paired_row)
     return rows
+
+
+def _in_pair_order(sources: set[str]) -> list[str]:
+    """Models before goldens, models in reverse alphabetical order, goldens alphabetically: in E3 a pair reads larger or newer model - smaller, model - golden, Opus - human."""
+    goldens = sorted(source for source in sources if source.startswith(GOLDEN_LABEL_PREFIX))
+    models = sorted((source for source in sources if source not in goldens), reverse=True)
+    return [*models, *goldens]
 
 
 def write_results(data_dir: Path, results: list[ResultRow], paired: list[PairedRow]) -> list[Path]:
@@ -318,6 +326,7 @@ def _paired_markdown(rows: list[PairedRow]) -> list[str]:
         "# E3 paired differences",
         "",
         "Cell: mean of (first - second) over the entries both sources have [95% bootstrap interval over entries] (n).",
+        "Pair order: models before goldens, models in reverse alphabetical order of their labels, goldens alphabetically (golden (Opus) before golden (human)).",
         "An interval that leaves out 0 marks a difference the sample supports.",
     ]
     for metric in PAIRED_METRICS:

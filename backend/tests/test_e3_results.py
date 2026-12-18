@@ -1139,12 +1139,14 @@ def test_the_mean_difference_is_the_mean_of_first_minus_second_per_entry() -> No
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    faithfulness = _only_paired(rows, MODEL_A, MODEL_B, "faithfulness")
-    assert faithfulness.mean_difference == pytest.approx(0.3)
+    faithfulness = _only_paired(rows, MODEL_B, MODEL_A, "faithfulness")
+    assert faithfulness.mean_difference == pytest.approx(-0.3)
     assert faithfulness.n == 2
 
 
-def test_a_pair_is_reported_once_with_the_smaller_source_name_first() -> None:
+def test_a_pair_is_reported_once_with_the_model_before_the_golden_and_models_in_reverse_order() -> (
+    None
+):
     runs = _two_models_run([0.8, 0.6], [0.4, 0.4])
     runs[0] = _run(
         [_scored_entry("e1", 0.8, 0.9), _scored_entry("e2", 0.6, 0.7)],
@@ -1157,12 +1159,9 @@ def test_a_pair_is_reported_once_with_the_smaller_source_name_first() -> None:
     faithfulness_pairs = [
         (row.first_source, row.second_source) for row in rows if row.metric == "faithfulness"
     ]
-    assert sorted(faithfulness_pairs) == [
-        (HUMAN_LABEL, MODEL_A),
-        (HUMAN_LABEL, MODEL_B),
-        (MODEL_A, MODEL_B),
-    ]
-    assert all(first < second for first, second in faithfulness_pairs)
+    assert sorted(faithfulness_pairs) == sorted(
+        [(MODEL_A, HUMAN_LABEL), (MODEL_B, HUMAN_LABEL), (MODEL_B, MODEL_A)]
+    )
 
 
 def test_only_entries_where_both_sources_have_a_value_count() -> None:
@@ -1181,9 +1180,9 @@ def test_only_entries_where_both_sources_have_a_value_count() -> None:
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    faithfulness = _only_paired(rows, MODEL_A, MODEL_B, "faithfulness")
+    faithfulness = _only_paired(rows, MODEL_B, MODEL_A, "faithfulness")
     assert faithfulness.n == 2
-    assert faithfulness.mean_difference == pytest.approx(0.3)
+    assert faithfulness.mean_difference == pytest.approx(-0.3)
 
 
 def test_a_missing_meteor_drops_the_entry_from_the_meteor_pair_only() -> None:
@@ -1208,12 +1207,12 @@ def test_a_missing_meteor_drops_the_entry_from_the_meteor_pair_only() -> None:
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    meteor = _only_paired(rows, MODEL_A, MODEL_B, "meteor")
+    meteor = _only_paired(rows, MODEL_B, MODEL_A, "meteor")
     assert meteor.n == 1
-    assert meteor.mean_difference == pytest.approx(0.4)
-    rouge1 = _only_paired(rows, MODEL_A, MODEL_B, "rouge1")
+    assert meteor.mean_difference == pytest.approx(-0.4)
+    rouge1 = _only_paired(rows, MODEL_B, MODEL_A, "rouge1")
     assert rouge1.n == 2
-    assert rouge1.mean_difference == pytest.approx(0.3)
+    assert rouge1.mean_difference == pytest.approx(-0.3)
 
 
 @pytest.mark.parametrize(
@@ -1240,11 +1239,11 @@ def test_an_unusable_judgement_drops_the_entry_from_every_judge_metric_pair_but_
     rows = e3_results.paired_rows(runs, JUDGE)
 
     for metric in JUDGE_METRICS:
-        assert _only_paired(rows, MODEL_A, MODEL_B, metric).n == 1
-    assert _only_paired(rows, MODEL_A, MODEL_B, "faithfulness").mean_difference == pytest.approx(
-        0.4
+        assert _only_paired(rows, MODEL_B, MODEL_A, metric).n == 1
+    assert _only_paired(rows, MODEL_B, MODEL_A, "faithfulness").mean_difference == pytest.approx(
+        -0.4
     )
-    assert _only_paired(rows, MODEL_A, MODEL_B, "rouge1").n == 2
+    assert _only_paired(rows, MODEL_B, MODEL_A, "rouge1").n == 2
 
 
 def test_judgements_of_other_judge_models_are_ignored_in_pairs() -> None:
@@ -1263,8 +1262,8 @@ def test_judgements_of_other_judge_models_are_ignored_in_pairs() -> None:
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    assert _only_paired(rows, MODEL_A, MODEL_B, "faithfulness").mean_difference == pytest.approx(
-        0.3
+    assert _only_paired(rows, MODEL_B, MODEL_A, "faithfulness").mean_difference == pytest.approx(
+        -0.3
     )
 
 
@@ -1290,8 +1289,8 @@ def test_a_golden_source_has_no_rouge_or_meteor_pair() -> None:
     golden_pairs = [row for row in rows if HUMAN_LABEL in (row.first_source, row.second_source)]
     assert {row.metric for row in golden_pairs} == set(JUDGE_METRICS)
     assert _only_paired(
-        rows, HUMAN_LABEL, MODEL_A, "faithfulness"
-    ).mean_difference == pytest.approx(0.1)
+        rows, MODEL_A, HUMAN_LABEL, "faithfulness"
+    ).mean_difference == pytest.approx(-0.1)
 
 
 def test_a_pair_without_a_shared_entry_has_no_row() -> None:
@@ -1315,9 +1314,9 @@ def test_the_same_entry_id_in_two_sets_is_two_separate_entries_in_the_pooled_pai
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    faithfulness = _only_paired(rows, MODEL_A, MODEL_B, "faithfulness")
+    faithfulness = _only_paired(rows, MODEL_B, MODEL_A, "faithfulness")
     assert faithfulness.n == 2
-    assert faithfulness.mean_difference == pytest.approx(0.3)
+    assert faithfulness.mean_difference == pytest.approx(-0.3)
 
 
 def test_paired_rows_are_reported_for_the_pooled_all_set_only() -> None:
@@ -1343,7 +1342,7 @@ def test_the_model_summary_pairs_with_the_human_golden_of_the_same_entry() -> No
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    pair = _only_paired(rows, HUMAN_LABEL, MODEL_A, "faithfulness")
+    pair = _only_paired(rows, MODEL_A, HUMAN_LABEL, "faithfulness")
     assert pair.n == 2
     assert pair.mean_difference == pytest.approx(0.0)  # (0.9 - 0.7 + 0.3 - 0.5) / 2
 
@@ -1360,9 +1359,9 @@ def test_the_model_summary_pairs_with_the_opus_golden_of_the_same_url_across_set
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    pair = _only_paired(rows, OPUS_LABEL, MODEL_A, "faithfulness")
+    pair = _only_paired(rows, MODEL_A, OPUS_LABEL, "faithfulness")
     assert pair.n == 2
-    assert pair.mean_difference == pytest.approx(0.25)  # (0.9 - 0.7 + 0.8 - 0.5) / 2
+    assert pair.mean_difference == pytest.approx(-0.25)  # (0.7 - 0.9 + 0.5 - 0.8) / 2
 
 
 def test_the_opus_and_the_human_golden_of_one_entry_are_paired() -> None:
@@ -1390,9 +1389,9 @@ def test_the_model_summary_pairs_with_the_opus_golden_of_a_preset_spec_set() -> 
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    pair = _only_paired(rows, "golden (Opus, facts)", MODEL_A, "faithfulness")
+    pair = _only_paired(rows, MODEL_A, "golden (Opus, facts)", "faithfulness")
     assert pair.n == 2
-    assert pair.mean_difference == pytest.approx(0.25)
+    assert pair.mean_difference == pytest.approx(-0.25)
 
 
 def test_opus_goldens_of_two_specs_of_one_set_are_paired_with_the_model_and_with_each_other() -> (
@@ -1406,10 +1405,10 @@ def test_opus_goldens_of_two_specs_of_one_set_are_paired_with_the_model_and_with
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    facts_with_model = _only_paired(rows, "golden (Opus, facts)", MODEL_A, "faithfulness")
-    assert facts_with_model.mean_difference == pytest.approx(0.2)
-    topics_with_model = _only_paired(rows, "golden (Opus, topics)", MODEL_A, "faithfulness")
-    assert topics_with_model.mean_difference == pytest.approx(-0.1)
+    facts_with_model = _only_paired(rows, MODEL_A, "golden (Opus, facts)", "faithfulness")
+    assert facts_with_model.mean_difference == pytest.approx(-0.2)
+    topics_with_model = _only_paired(rows, MODEL_A, "golden (Opus, topics)", "faithfulness")
+    assert topics_with_model.mean_difference == pytest.approx(0.1)
     facts_with_topics = _only_paired(
         rows, "golden (Opus, facts)", "golden (Opus, topics)", "faithfulness"
     )
@@ -1442,8 +1441,8 @@ def test_a_golden_shared_by_several_runs_is_paired_once_without_error() -> None:
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    assert _only_paired(rows, HUMAN_LABEL, MODEL_A, "faithfulness").n == 2
-    assert _only_paired(rows, HUMAN_LABEL, MODEL_B, "faithfulness").n == 2
+    assert _only_paired(rows, MODEL_A, HUMAN_LABEL, "faithfulness").n == 2
+    assert _only_paired(rows, MODEL_B, HUMAN_LABEL, "faithfulness").n == 2
 
 
 def test_a_golden_of_an_entry_the_generator_failed_on_is_still_paired() -> None:
@@ -1495,13 +1494,13 @@ def test_two_runs_of_one_model_on_different_entries_of_a_set_are_both_paired() -
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    assert _only_paired(rows, MODEL_A, MODEL_B, "faithfulness").n == 2
+    assert _only_paired(rows, MODEL_B, MODEL_A, "faithfulness").n == 2
 
 
 def test_a_paired_difference_of_one_entry_has_no_interval() -> None:
     rows = e3_results.paired_rows(_two_models_run([0.8], [0.3]), JUDGE)
 
-    faithfulness = _only_paired(rows, MODEL_A, MODEL_B, "faithfulness")
+    faithfulness = _only_paired(rows, MODEL_B, MODEL_A, "faithfulness")
     assert faithfulness.n == 1
     assert (faithfulness.ci_low, faithfulness.ci_high) == (None, None)
 
@@ -1511,7 +1510,7 @@ def test_the_interval_of_two_or_more_differences_brackets_the_mean_difference() 
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    faithfulness = _only_paired(rows, MODEL_A, MODEL_B, "faithfulness")
+    faithfulness = _only_paired(rows, MODEL_B, MODEL_A, "faithfulness")
     assert faithfulness.n == 6
     assert faithfulness.ci_low is not None
     assert faithfulness.ci_high is not None
@@ -1524,10 +1523,10 @@ def test_a_constant_paired_difference_gives_a_degenerate_interval() -> None:
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    faithfulness = _only_paired(rows, MODEL_A, MODEL_B, "faithfulness")
-    assert faithfulness.mean_difference == pytest.approx(0.2)
-    assert faithfulness.ci_low == pytest.approx(0.2)
-    assert faithfulness.ci_high == pytest.approx(0.2)
+    faithfulness = _only_paired(rows, MODEL_B, MODEL_A, "faithfulness")
+    assert faithfulness.mean_difference == pytest.approx(-0.2)
+    assert faithfulness.ci_low == pytest.approx(-0.2)
+    assert faithfulness.ci_high == pytest.approx(-0.2)
 
 
 def test_the_interval_follows_the_spread_of_the_paired_differences_not_of_the_scores() -> None:
@@ -1536,9 +1535,9 @@ def test_the_interval_follows_the_spread_of_the_paired_differences_not_of_the_sc
 
     rows = e3_results.paired_rows(runs, JUDGE)
 
-    faithfulness = _only_paired(rows, MODEL_A, MODEL_B, "faithfulness")
-    assert faithfulness.ci_low == pytest.approx(0.1)
-    assert faithfulness.ci_high == pytest.approx(0.1)
+    faithfulness = _only_paired(rows, MODEL_B, MODEL_A, "faithfulness")
+    assert faithfulness.ci_low == pytest.approx(-0.1)
+    assert faithfulness.ci_high == pytest.approx(-0.1)
 
 
 def test_paired_rows_are_the_same_on_every_call() -> None:
@@ -1564,12 +1563,12 @@ def test_the_all_full_sources_pair_leaves_out_fragment_input_entries_and_the_all
     rows = e3_results.paired_rows(runs, JUDGE, fragment_inputs=fragment_inputs)
 
     assert {row.set_name for row in rows} == {"all", ALL_FULL_SOURCES}
-    everything = _only_paired(rows, MODEL_A, MODEL_B, "faithfulness", "all")
+    everything = _only_paired(rows, MODEL_B, MODEL_A, "faithfulness", "all")
     assert everything.n == 3
     assert everything.mean_difference == pytest.approx(0.0)
-    full = _only_paired(rows, MODEL_A, MODEL_B, "faithfulness", ALL_FULL_SOURCES)
+    full = _only_paired(rows, MODEL_B, MODEL_A, "faithfulness", ALL_FULL_SOURCES)
     assert full.n == 2
-    assert full.mean_difference == pytest.approx(0.2)
+    assert full.mean_difference == pytest.approx(-0.2)
 
 
 def test_the_all_full_sources_pair_leaves_out_a_fragment_input_entry_of_the_goldens_too() -> None:
@@ -1619,7 +1618,7 @@ def _sample_rows() -> list[ResultRow]:
 
 
 def _sample_paired_rows() -> list[e3_results.PairedRow]:
-    # human golden faithfulness 1.0 against the model's 0.75 on the only entry: a difference of 0.25
+    # the model's faithfulness 0.75 against the human golden's 1.0 on the only entry: a difference of -0.25
     runs = [
         _run(
             [_entry("e1", [_judgement(faithfulness=0.75)], golden_judges=[_judgement()])],
@@ -1751,8 +1750,8 @@ def test_the_paired_csv_carries_the_mean_difference_and_n_of_each_row(tmp_path: 
             (line["first_source"], line["second_source"], line["metric"]): line
             for line in csv.DictReader(handle)
         }
-    line = written[(HUMAN_LABEL, MODEL_A, "faithfulness")]
-    assert float(line["mean_difference"]) == pytest.approx(0.25)
+    line = written[(MODEL_A, HUMAN_LABEL, "faithfulness")]
+    assert float(line["mean_difference"]) == pytest.approx(-0.25)
     assert int(line["n"]) == 1
 
 
@@ -1765,3 +1764,114 @@ def test_the_paired_markdown_names_each_pair_and_its_mean_difference(tmp_path: P
     assert MODEL_A in markdown
     assert "faithfulness" in markdown
     assert "0.25" in markdown
+
+
+# ---------------------------------------------------------------- pair orientation
+
+
+def _first_and_second(runs: list[RunWithEntries]) -> tuple[str, str]:
+    rows = [row for row in e3_results.paired_rows(runs, JUDGE) if row.metric == "faithfulness"]
+    assert len(rows) == 1
+    return rows[0].first_source, rows[0].second_source
+
+
+def _run_of(model: str, run_id: str) -> RunWithEntries:
+    return _run([_scored_entry("e1", 0.5)], model=model, run_id=run_id)
+
+
+def test_a_model_comes_before_a_golden_in_a_pair() -> None:
+    runs = [_run([_scored_entry("e1", 0.7, golden_faithfulness=0.9)], run_id="run-a")]
+
+    assert _first_and_second(runs) == (MODEL_A, HUMAN_LABEL)
+
+
+def test_a_model_comes_before_the_opus_golden_though_golden_sorts_earlier_alphabetically() -> None:
+    runs = [
+        _run([_scored_entry("e1", 0.7)], model="ollama:qwen3.8:27b", run_id="run-a"),
+        _opus_run_of([_scored_entry("e1", 0.1, golden_faithfulness=0.9)]),
+    ]
+
+    assert _first_and_second(runs) == ("ollama:qwen3.8:27b", OPUS_LABEL)
+
+
+def test_the_mean_difference_of_a_model_golden_pair_is_model_minus_golden() -> None:
+    runs = [_run([_scored_entry("e1", 0.7, golden_faithfulness=0.9)], run_id="run-a")]
+
+    row = _only_paired(e3_results.paired_rows(runs, JUDGE), MODEL_A, HUMAN_LABEL, "faithfulness")
+
+    assert row.mean_difference == pytest.approx(-0.2)
+
+
+def test_of_two_models_the_later_in_alphabetical_order_is_first() -> None:
+    runs = [
+        _run_of("ollama:qwen3.5:0.8b", "run-small"),
+        _run_of("ollama:qwen3.8:27b", "run-large"),
+    ]
+
+    assert _first_and_second(runs) == ("ollama:qwen3.8:27b", "ollama:qwen3.5:0.8b")
+
+
+def test_a_model_name_extended_with_a_suffix_comes_before_the_plain_name() -> None:
+    runs = [
+        _run_of("ollama:qwen3.8:27b", "run-plain"),
+        _run_of("ollama:qwen3.8:27b-thinking", "run-thinking"),
+    ]
+
+    assert _first_and_second(runs) == ("ollama:qwen3.8:27b-thinking", "ollama:qwen3.8:27b")
+
+
+def test_a_model_of_a_later_provider_comes_first() -> None:
+    runs = [
+        _run_of("ollama:qwen3.8:27b", "run-ollama"),
+        _run_of("openrouter:deepseek/deepseek-v4-pro-0813", "run-openrouter"),
+    ]
+
+    assert _first_and_second(runs) == (
+        "openrouter:deepseek/deepseek-v4-pro-0813",
+        "ollama:qwen3.8:27b",
+    )
+
+
+def test_of_two_goldens_the_earlier_in_alphabetical_order_is_first() -> None:
+    runs = [
+        _run([_scored_entry("e1", 0.5, golden_faithfulness=0.6)], run_id="run-a"),
+        _opus_run_of([_scored_entry("e1", 0.5, golden_faithfulness=0.9)]),
+    ]
+    rows = [row for row in e3_results.paired_rows(runs, JUDGE) if row.metric == "faithfulness"]
+    golden_pairs = [row for row in rows if row.first_source.startswith("golden")]
+
+    assert [(row.first_source, row.second_source) for row in golden_pairs] == [
+        (OPUS_LABEL, HUMAN_LABEL)
+    ]
+
+
+def test_opus_goldens_are_ordered_plain_then_spec_then_human() -> None:
+    runs = [
+        _run([_scored_entry("e1", 0.5, golden_faithfulness=0.6)], run_id="run-a"),
+        _opus_run_of([_scored_entry("e1", 0.5, golden_faithfulness=0.9)]),
+        _opus_run_of(
+            [_scored_entry("e1", 0.5, golden_faithfulness=0.8)],
+            spec_name="key_points",
+            count=12,
+            run_id="run-kp",
+        ),
+    ]
+    rows = e3_results.paired_rows(runs, JUDGE)
+
+    for first, second in [
+        (OPUS_LABEL, "golden (Opus, key_points)"),
+        ("golden (Opus, key_points)", HUMAN_LABEL),
+        (OPUS_LABEL, HUMAN_LABEL),
+    ]:
+        assert _paired(rows, first, second, "faithfulness") is not None
+        assert _paired(rows, second, first, "faithfulness") is None
+
+
+def test_the_paired_markdown_header_states_the_orientation_rule(tmp_path: Path) -> None:
+    _write_samples(tmp_path)
+
+    markdown = (tmp_path / "e3_paired.md").read_text("utf-8")
+    header = markdown.split("\n## ", 1)[0].lower()
+
+    assert "reverse alphabetical" in header
+    assert "golden" in header

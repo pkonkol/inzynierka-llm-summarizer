@@ -1,0 +1,145 @@
+<mxfile host="65bd71144e">
+    <diagram id="95zTH0b3-uFXoh3QK4Qi" name="Page-1">
+        <mxGraphModel dx="1330" dy="1039" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1280" pageHeight="900" math="0" shadow="0" adaptiveColors="none">
+            <root>
+                <mxCell id="0" />
+                <mxCell id="1" parent="0" />
+                <mxCell id="github" parent="1" style="swimlane;startSize=26;html=1;fontSize=12;fontStyle=1;dashed=1;fillColor=none;strokeColor=#666666;fontColor=#333333;swimlaneLine=0;align=left;spacingLeft=8;" value="GitHub" vertex="1">
+                    <mxGeometry height="500" width="200" x="40" y="200" as="geometry" />
+                </mxCell>
+                <mxCell id="repo" parent="github" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#888888;fontColor=#000000;fontSize=12;align=left;spacingLeft=54;" value="&lt;b&gt;Repozytorium&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;gałąź master&lt;/font&gt;" vertex="1">
+                    <mxGeometry height="100" width="160" x="20" y="40" as="geometry" />
+                </mxCell>
+                <mxCell id="repo-icon" parent="repo" style="shape=image;html=1;aspect=fixed;imageAspect=0;image=https://icons.diagrams.net/assets/developer/1/GitHub.svg;" value="" vertex="1">
+                    <mxGeometry height="18.545454545454547" width="18.545454545454547" x="8" y="21.666666666666664" as="geometry" />
+                </mxCell>
+                <mxCell id="actions" parent="github" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#888888;fontColor=#000000;fontSize=12;align=left;spacingLeft=54;" value="&lt;b&gt;GitHub Actions&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;checks.yml, deploy.yaml&lt;br&gt;logowanie do GCP przez WIF&lt;/font&gt;" vertex="1">
+                    <mxGeometry height="100" width="160" x="20" y="190" as="geometry" />
+                </mxCell>
+                <mxCell id="actions-icon" parent="actions" style="shape=image;html=1;aspect=fixed;imageAspect=0;image=https://icons.diagrams.net/assets/digitalocean/1/Developer_Tools_-_GitHub_Actions.png;" value="" vertex="1">
+                    <mxGeometry height="20.400000000000002" width="20.400000000000002" x="8" y="33" as="geometry" />
+                </mxCell>
+                <mxCell id="e-push" edge="1" parent="github" source="repo" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;html=1;endArrow=block;endFill=1;strokeWidth=1.5;labelBackgroundColor=#FFFFFF;fontSize=11;strokeColor=#D9730D;dashed=1;" target="actions" value="uruchamia workflow&lt;br&gt;(&lt;i&gt;push&lt;/i&gt;)">
+                    <mxGeometry relative="1" as="geometry" />
+                </mxCell>
+                <mxCell id="gcp" parent="1" style="swimlane;startSize=26;html=1;fontSize=12;fontStyle=1;dashed=1;fillColor=none;strokeColor=#666666;fontColor=#333333;swimlaneLine=0;align=left;spacingLeft=8;" value="Google Cloud [projekt GCP]" vertex="1">
+                    <mxGeometry height="500" width="320" x="340" y="200" as="geometry" />
+                </mxCell>
+                <mxCell id="hosting" parent="gcp" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#888888;fontColor=#000000;fontSize=12;align=left;spacingLeft=54;" value="&lt;b&gt;Firebase Hosting&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;pliki Frontendu (build Vite)&lt;/font&gt;" vertex="1">
+                    <mxGeometry height="60" width="180" x="120" y="40" as="geometry" />
+                </mxCell>
+                <mxCell id="hosting-icon" parent="hosting" style="shape=image;html=1;aspect=fixed;imageAspect=0;image=https://icons.diagrams.net/icon-cache1/Boxicons_Logos-2642/bxl-firebase-1290.svg;" value="" vertex="1">
+                    <mxGeometry height="27.200000000000003" width="27.200000000000003" x="10.8" y="13" as="geometry" />
+                </mxCell>
+                <mxCell id="registry" parent="gcp" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#888888;fontColor=#000000;fontSize=12;align=left;spacingLeft=54;" value="&lt;b&gt;Artifact Registry&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;obrazy Backendu&lt;/font&gt;" vertex="1">
+                    <mxGeometry height="60" width="180" x="120" y="320" as="geometry" />
+                </mxCell>
+                <mxCell id="registry-icon" parent="registry" style="shape=image;html=1;aspect=fixed;imageAspect=0;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnY9Imh0dHBzOi8vdmVjdGEuaW8vbmFubyIgd2lkdGg9IjIxLjk5OTAwMDU0OTMxNjQwNiIgaGVpZ2h0PSIyMC4zOTM5OTkwOTk3MzE0NDUiIHZpZXdCb3g9IjAgMCAyMS45OTkwMDA1NDkzMTY0MDYgMjAuMzkzOTk5MDk5NzMxNDQ1Ij4mI3hhOwk8c3R5bGUgdHlwZT0idGV4dC9jc3MiPiYjeGE7CS5zdDB7ZmlsbDojNDI4NWY0O2ZpbGwtcnVsZTpldmVub2RkfSYjeGE7CTwvc3R5bGU+JiN4YTsJPHBhdGggY2xhc3M9InN0MCIgZD0iTTUgMHYyLjQ1OEwxLjk5OSA0LjE5N3YxMi4wMUw1IDE3LjkzOHYyLjQ1NmwtNS0yLjg4N1YyLjg4NnptMTIgMGw0Ljk5OSAyLjg4NnYxNC42MjFMMTcgMjAuMzk0di0yLjQ1NmwzLTEuNzMxVjQuMTk3bC0zLTEuNzM5em0tNi4wMTYgNi42NzNsMi45NDctMS42NDYtMi45NDctMS42NDYtMi45NDcgMS42NDZ6bTMuMjY4LTEuMDk2bC0yLjg3MSAxLjY3OHYzLjI4N2wyLjg3MS0xLjY3NnpNNy43NzMgOC44NjZsMi44NzEgMS42NzRWNy4yNTZMNy43NzMgNS41Nzd6bS0uMjEyIDMuODc4bDIuODItMS42NDYtMi44Mi0xLjY0Ni0yLjgyIDEuNjQ2em0zLjEzMi0xLjA5OGwtMi44NzEgMS42Nzh2My4yODdsMi44NzEtMS42NzZ6bS02LjI2NCAzLjI4OUw3LjMgMTYuNjA5di0zLjI4NWwtMi44NzEtMS42Nzl6bTEwLjAyOS0yLjE5MWwyLjgyLTEuNjQ2LTIuODItMS42NDYtMi44MiAxLjY0NnptMy4xMzItMS4wOThsLTIuODcxIDEuNjc4djMuMjg3bDIuODcxLTEuNjc2em0tNi4yNjQgMy4yODlsMi44NzEgMS42NzR2LTMuMjg1bC0yLjg3MS0xLjY3OXoiLz4mI3hhOzwvc3ZnPg==;" value="" vertex="1">
+                    <mxGeometry height="25.500000000000004" width="25.500000000000004" x="10.8" y="10.833333333333334" as="geometry" />
+                </mxCell>
+                <mxCell id="tf_state" parent="gcp" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#888888;fontColor=#000000;fontSize=12;align=left;spacingLeft=54;" value="&lt;b&gt;Cloud Storage&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;stan Terraform (bootstrap, main)&lt;/font&gt;" vertex="1">
+                    <mxGeometry height="60" width="180" x="120" y="420" as="geometry" />
+                </mxCell>
+                <mxCell id="tf_state-icon" parent="tf_state" style="shape=mxgraph.gcp3.cloud_storage;html=1;aspect=fixed;fillColor=#4285F4;strokeColor=none;" value="" vertex="1">
+                    <mxGeometry height="21.857142857142858" width="21.857142857142858" x="10.8" y="12.857142857142858" as="geometry" />
+                </mxCell>
+                <mxCell id="cloud_run" parent="gcp" style="swimlane;startSize=26;html=1;fontSize=12;fontStyle=1;dashed=1;fillColor=none;strokeColor=#666666;fontColor=#333333;swimlaneLine=0;align=left;spacingLeft=8;spacingLeft=36;" value="Cloud Run [0–1 instancji]" vertex="1">
+                    <mxGeometry height="140" width="220" x="80" y="140" as="geometry" />
+                </mxCell>
+                <mxCell id="cloud_run-icon" parent="cloud_run" style="shape=image;html=1;aspect=fixed;imageAspect=0;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnY9Imh0dHBzOi8vdmVjdGEuaW8vbmFubyIgd2lkdGg9IjM2NS40NjQ5OTY3NzA0MjQ5MyIgaGVpZ2h0PSIzNzkuMjIyOTk0NDYzNTc3OTUiIHZpZXdCb3g9IjAgMCA5Ni42OTU5OTkxNDU1MDc4MSAxMDAuMzM1OTk4NTM1MTU2MjUiPiYjeGE7PHN0eWxlIHR5cGU9InRleHQvY3NzIj4mI3hhOwkuc3Qwe2ZpbGw6IzQyODVmNDt9JiN4YTsJLnN0MXtmaWxsOiNhZWNiZmE7fSYjeGE7PC9zdHlsZT4mI3hhOwk8cGF0aCBjbGFzcz0ic3QwIiBkPSJNMjkuNzk0IDEwMC4zMzZMNDYuOTIgNTAuMTY4aDQ5Ljc3NnpNMCA5OS42NzFsMTIuOTc2LTQ5LjUwMkgyOS4yMkwxNi44OTcgOTIuMDU0eiIvPiYjeGE7CTxwYXRoIGNsYXNzPSJzdDEiIGQ9Ik0yOS43OTQgMEw0Ni45MiA1MC4xNjhoNDkuNzc2ek0wIC42NjZsMTIuOTc2IDQ5LjUwMkgyOS4yMkwxNi44OTcgOC4yODN6Ii8+JiN4YTs8L3N2Zz4=;" value="" vertex="1">
+                    <mxGeometry height="22" width="22" x="8" y="2" as="geometry" />
+                </mxCell>
+                <mxCell id="api" parent="cloud_run" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#438DD5;strokeColor=#3C7FC0;fontColor=#FFFFFF;fontSize=12;" value="&lt;b&gt;Backend&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;[kontener: Python, FastAPI]&lt;/font&gt;" vertex="1">
+                    <mxGeometry height="80" width="180" x="20" y="40" as="geometry" />
+                </mxCell>
+                <mxCell id="e-pull" edge="1" parent="1" source="api" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;html=1;endArrow=block;endFill=1;strokeWidth=1.5;labelBackgroundColor=#FFFFFF;fontSize=11;strokeColor=#D9730D;dashed=1;strokeColor=#D9730D;dashed=1;exitX=0.889;exitY=1;entryX=0.778;entryY=0;" target="registry" value="pobiera obraz z">
+                    <mxGeometry relative="1" x="0.5" as="geometry" y="0">
+                        <mxPoint x="0" y="0" as="offset" /></mxGeometry>
+                </mxCell>
+                <mxCell id="e-deploy-frontend" edge="1" parent="1" source="actions" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;html=1;endArrow=block;endFill=1;strokeWidth=1.5;labelBackgroundColor=#FFFFFF;fontSize=11;strokeColor=#D9730D;dashed=1;strokeColor=#D9730D;dashed=1;exitX=1;exitY=0.1;entryX=0;entryY=0.5;" target="hosting" value="wdraża Frontend do">
+                    <mxGeometry relative="1" as="geometry" x="-0.1" y="0"><mxPoint x="0" y="0" as="offset" /><Array as="points"><mxPoint x="380" y="400" /><mxPoint x="380" y="270" /></Array></mxGeometry>
+                </mxCell>
+                <mxCell id="e-terraform" edge="1" parent="1" source="actions" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;html=1;endArrow=block;endFill=1;strokeWidth=1.5;labelBackgroundColor=#FFFFFF;fontSize=11;strokeColor=#D9730D;dashed=1;strokeColor=#D9730D;dashed=1;exitX=1;exitY=0.4;entryX=0;entryY=0.643;" target="cloud_run" value="wdraża nową rewizję do&lt;br&gt;(&lt;i&gt;terraform apply&lt;/i&gt;)">
+                    <mxGeometry relative="1" x="-0.05" as="geometry" y="0">
+                        <mxPoint x="0" y="0" as="offset" /></mxGeometry>
+                </mxCell>
+                <mxCell id="e-image" edge="1" parent="1" source="actions" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;html=1;endArrow=block;endFill=1;strokeWidth=1.5;labelBackgroundColor=#FFFFFF;fontSize=11;strokeColor=#D9730D;dashed=1;strokeColor=#D9730D;dashed=1;exitX=1;exitY=0.65;entryX=0;entryY=0.5;" target="registry" value="wypycha&lt;br&gt;obraz do">
+                    <mxGeometry relative="1" as="geometry" x="0.7" y="0"><mxPoint x="0" y="0" as="offset" /><Array as="points"><mxPoint x="360" y="455" /><mxPoint x="360" y="550" /></Array></mxGeometry>
+                </mxCell>
+                <mxCell id="e-state" edge="1" parent="1" source="actions" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;html=1;endArrow=block;endFill=1;strokeWidth=1.5;labelBackgroundColor=#FFFFFF;fontSize=11;strokeColor=#D9730D;dashed=1;strokeColor=#D9730D;dashed=1;exitX=1;exitY=0.9;entryX=0;entryY=0.5;" target="tf_state" value="zapisuje stan Terraform w">
+                    <mxGeometry relative="1" as="geometry" x="0.7" y="0"><mxPoint x="0" y="0" as="offset" /><Array as="points"><mxPoint x="320" y="480" /><mxPoint x="320" y="650" /></Array></mxGeometry>
+                </mxCell>
+                <mxCell id="legend" parent="1" style="swimlane;startSize=24;html=1;fontSize=11;fontStyle=1;fillColor=none;strokeColor=#B3B3B3;" value="Legenda" vertex="1">
+                    <mxGeometry height="180" width="620" x="40" y="740" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-sign-1" parent="legend" style="rounded=1;html=1;fillColor=#438DD5;strokeColor=none;" value="" vertex="1">
+                    <mxGeometry height="20" width="40" x="12" y="32" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-text-1" parent="legend" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;whiteSpace=wrap;" value="kontener własny" vertex="1">
+                    <mxGeometry height="24" width="220" x="62" y="30" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-sign-3" parent="legend" style="rounded=1;html=1;fillColor=#FFFFFF;strokeColor=#888888;" value="" vertex="1">
+                    <mxGeometry height="20" width="40" x="12" y="60" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-text-3" parent="legend" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;whiteSpace=wrap;" value="usługa zarządzana Google Cloud lub GitHub" vertex="1">
+                    <mxGeometry height="24" width="220" x="62" y="58" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-sign-4" parent="legend" style="rounded=0;dashed=1;html=1;fillColor=none;strokeColor=#666666;" value="" vertex="1">
+                    <mxGeometry height="20" width="40" x="12" y="88" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-text-4" parent="legend" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;whiteSpace=wrap;" value="granica: organizacja, chmura, węzeł wdrożenia" vertex="1">
+                    <mxGeometry height="24" width="220" x="62" y="86" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-sign-5" edge="1" parent="legend" style="endArrow=block;endFill=1;html=1;strokeWidth=1.5;strokeColor=#D9730D;dashed=1;" value="">
+                    <mxGeometry relative="1" as="geometry">
+                        <mxPoint x="12" y="126" as="sourcePoint" />
+                        <mxPoint x="52" y="126" as="targetPoint" />
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="legend-text-5" parent="legend" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;whiteSpace=wrap;" value="CI/CD: wdrożenie" vertex="1">
+                    <mxGeometry height="24" width="220" x="62" y="114" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-sign-7" parent="legend" style="shape=image;html=1;aspect=fixed;imageAspect=0;image=https://icons.diagrams.net/assets/developer/1/GitHub.svg;" value="" vertex="1">
+                    <mxGeometry height="20" width="20" x="22" y="144" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-text-7" parent="legend" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;whiteSpace=wrap;" value="GitHub (repozytorium, wydania)" vertex="1">
+                    <mxGeometry height="24" width="220" x="62" y="142" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-sign-8" parent="legend" style="shape=image;html=1;aspect=fixed;imageAspect=0;image=https://icons.diagrams.net/assets/digitalocean/1/Developer_Tools_-_GitHub_Actions.png;" value="" vertex="1">
+                    <mxGeometry height="20" width="20" x="290" y="32" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-text-8" parent="legend" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;whiteSpace=wrap;" value="GitHub Actions (potok CI/CD)" vertex="1">
+                    <mxGeometry height="24" width="220" x="330" y="30" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-sign-9" parent="legend" style="shape=image;html=1;aspect=fixed;imageAspect=0;image=https://icons.diagrams.net/icon-cache1/Boxicons_Logos-2642/bxl-firebase-1290.svg;" value="" vertex="1">
+                    <mxGeometry height="20" width="20" x="290" y="60" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-text-9" parent="legend" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;whiteSpace=wrap;" value="Firebase Hosting (pliki statyczne)" vertex="1">
+                    <mxGeometry height="24" width="220" x="330" y="58" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-sign-10" parent="legend" style="shape=image;html=1;aspect=fixed;imageAspect=0;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnY9Imh0dHBzOi8vdmVjdGEuaW8vbmFubyIgd2lkdGg9IjIxLjk5OTAwMDU0OTMxNjQwNiIgaGVpZ2h0PSIyMC4zOTM5OTkwOTk3MzE0NDUiIHZpZXdCb3g9IjAgMCAyMS45OTkwMDA1NDkzMTY0MDYgMjAuMzkzOTk5MDk5NzMxNDQ1Ij4mI3hhOwk8c3R5bGUgdHlwZT0idGV4dC9jc3MiPiYjeGE7CS5zdDB7ZmlsbDojNDI4NWY0O2ZpbGwtcnVsZTpldmVub2RkfSYjeGE7CTwvc3R5bGU+JiN4YTsJPHBhdGggY2xhc3M9InN0MCIgZD0iTTUgMHYyLjQ1OEwxLjk5OSA0LjE5N3YxMi4wMUw1IDE3LjkzOHYyLjQ1NmwtNS0yLjg4N1YyLjg4NnptMTIgMGw0Ljk5OSAyLjg4NnYxNC42MjFMMTcgMjAuMzk0di0yLjQ1NmwzLTEuNzMxVjQuMTk3bC0zLTEuNzM5em0tNi4wMTYgNi42NzNsMi45NDctMS42NDYtMi45NDctMS42NDYtMi45NDcgMS42NDZ6bTMuMjY4LTEuMDk2bC0yLjg3MSAxLjY3OHYzLjI4N2wyLjg3MS0xLjY3NnpNNy43NzMgOC44NjZsMi44NzEgMS42NzRWNy4yNTZMNy43NzMgNS41Nzd6bS0uMjEyIDMuODc4bDIuODItMS42NDYtMi44Mi0xLjY0Ni0yLjgyIDEuNjQ2em0zLjEzMi0xLjA5OGwtMi44NzEgMS42Nzh2My4yODdsMi44NzEtMS42NzZ6bS02LjI2NCAzLjI4OUw3LjMgMTYuNjA5di0zLjI4NWwtMi44NzEtMS42Nzl6bTEwLjAyOS0yLjE5MWwyLjgyLTEuNjQ2LTIuODItMS42NDYtMi44MiAxLjY0NnptMy4xMzItMS4wOThsLTIuODcxIDEuNjc4djMuMjg3bDIuODcxLTEuNjc2em0tNi4yNjQgMy4yODlsMi44NzEgMS42NzR2LTMuMjg1bC0yLjg3MS0xLjY3OXoiLz4mI3hhOzwvc3ZnPg==;" value="" vertex="1">
+                    <mxGeometry height="20" width="20" x="290" y="88" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-text-10" parent="legend" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;whiteSpace=wrap;" value="Artifact Registry (obrazy kontenerów)" vertex="1">
+                    <mxGeometry height="24" width="220" x="330" y="86" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-sign-11" parent="legend" style="shape=mxgraph.gcp3.cloud_storage;html=1;aspect=fixed;fillColor=#4285F4;strokeColor=none;" value="" vertex="1">
+                    <mxGeometry height="20" width="20" x="290" y="116" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-text-11" parent="legend" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;whiteSpace=wrap;" value="Cloud Storage (bucket)" vertex="1">
+                    <mxGeometry height="24" width="220" x="330" y="114" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-sign-12" parent="legend" style="shape=image;html=1;aspect=fixed;imageAspect=0;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnY9Imh0dHBzOi8vdmVjdGEuaW8vbmFubyIgd2lkdGg9IjM2NS40NjQ5OTY3NzA0MjQ5MyIgaGVpZ2h0PSIzNzkuMjIyOTk0NDYzNTc3OTUiIHZpZXdCb3g9IjAgMCA5Ni42OTU5OTkxNDU1MDc4MSAxMDAuMzM1OTk4NTM1MTU2MjUiPiYjeGE7PHN0eWxlIHR5cGU9InRleHQvY3NzIj4mI3hhOwkuc3Qwe2ZpbGw6IzQyODVmNDt9JiN4YTsJLnN0MXtmaWxsOiNhZWNiZmE7fSYjeGE7PC9zdHlsZT4mI3hhOwk8cGF0aCBjbGFzcz0ic3QwIiBkPSJNMjkuNzk0IDEwMC4zMzZMNDYuOTIgNTAuMTY4aDQ5Ljc3NnpNMCA5OS42NzFsMTIuOTc2LTQ5LjUwMkgyOS4yMkwxNi44OTcgOTIuMDU0eiIvPiYjeGE7CTxwYXRoIGNsYXNzPSJzdDEiIGQ9Ik0yOS43OTQgMEw0Ni45MiA1MC4xNjhoNDkuNzc2ek0wIC42NjZsMTIuOTc2IDQ5LjUwMkgyOS4yMkwxNi44OTcgOC4yODN6Ii8+JiN4YTs8L3N2Zz4=;" value="" vertex="1">
+                    <mxGeometry height="20" width="20" x="290" y="144" as="geometry" />
+                </mxCell>
+                <mxCell id="legend-text-12" parent="legend" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;whiteSpace=wrap;" value="Cloud Run (kontenery bezserwerowe)" vertex="1">
+                    <mxGeometry height="24" width="220" x="330" y="142" as="geometry" />
+                </mxCell>
+                <mxCell id="author" parent="1" style="shape=mermaidPerson;perimeter=mermaidPersonPerimeter;whiteSpace=wrap;html=1;fillColor=#08427B;strokeColor=#073B6F;fontColor=#FFFFFF;fontSize=12;verticalAlign=bottom;spacingBottom=6;" value="&lt;b&gt;Autor&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;[osoba]&lt;br&gt;wypycha zmiany, wydaje wtyczkę&lt;/font&gt;" vertex="1"><mxGeometry x="70" y="60" width="140" height="100" as="geometry" /></mxCell><mxCell id="release" parent="github" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#888888;fontColor=#000000;fontSize=12;align=left;spacingLeft=54;" value="&lt;b&gt;GitHub Release&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;zip wtyczki do instalacji ręcznej&lt;/font&gt;" vertex="1"><mxGeometry x="20" y="400" width="160" height="70" as="geometry" /></mxCell><mxCell id="release-icon" parent="release" style="shape=image;html=1;aspect=fixed;imageAspect=0;image=https://icons.diagrams.net/assets/developer/1/GitHub.svg;" value="" vertex="1"><mxGeometry x="8" y="25" width="18.5" height="18.5" as="geometry" /></mxCell><mxCell id="e-author-repo" parent="1" edge="1" source="author" target="repo" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;html=1;endArrow=block;endFill=1;strokeWidth=1.5;labelBackgroundColor=#FFFFFF;fontSize=11;strokeColor=#444444;strokeColor=#D9730D;dashed=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" value="wypycha zmiany do&lt;br&gt;(&lt;i&gt;git push&lt;/i&gt;)"><mxGeometry relative="1" x="0" y="0" as="geometry"><mxPoint x="0" y="0" as="offset" /></mxGeometry></mxCell><mxCell id="e-author-release" parent="1" edge="1" source="author" target="release" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;html=1;endArrow=block;endFill=1;strokeWidth=1.5;labelBackgroundColor=#FFFFFF;fontSize=11;strokeColor=#444444;strokeColor=#D9730D;dashed=1;exitX=0;exitY=0.5;entryX=0;entryY=0.5;" value="publikuje zip wtyczki w&lt;br&gt;(&lt;i&gt;gh release create&lt;/i&gt;)"><mxGeometry relative="1" x="0.6" y="0" as="geometry"><mxPoint x="0" y="0" as="offset" /><Array as="points"><mxPoint x="30" y="110" /><mxPoint x="30" y="635" /></Array></mxGeometry></mxCell><mxCell id="title-layer" parent="0" value="tytuł (pomijany w eksporcie do pracy)" />
+                <mxCell id="title" parent="title-layer" style="text;html=1;align=left;verticalAlign=top;fontSize=14;" value="&lt;b&gt;D4b. Potok CI/CD (C4, deployment)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:12px&quot;&gt;System sumaryzacji treści internetowych — GitHub i Google Cloud&lt;/font&gt;" vertex="1">
+                    <mxGeometry height="50" width="460" x="40" y="10" as="geometry" />
+                </mxCell>
+            </root>
+        </mxGraphModel>
+    </diagram>
+</mxfile>

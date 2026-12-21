@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from app.schemas.evaluation_set_api import EvaluationSetEntryImport, EvaluationSetImportRequest
-from app.services.metrics.fact_level_judges import SECOND_JUDGE
+from app.services.metrics.fact_level_judges import KEYFACT_MODEL, SECOND_JUDGE
 from calibration import run_grid
 from calibration.run_grid import (
     GridCellResult,
@@ -24,6 +24,7 @@ from calibration.run_grid import (
 
 API_URL = "http://api.test"
 _JUDGE = "openrouter:tencent/hy4-flash"
+_KEYFACT_MODEL = "openrouter:other/keyfact-extractor"
 
 
 class FakeBackend:
@@ -436,7 +437,38 @@ def test_run_judges_sends_calibrated_judges_only_in_the_request_body(backend: Fa
     run_judges(client, "run-9", _JUDGE, 30, calibrated_judges_only=True)
 
     assert backend.judge_requests == [
-        ("run-9", {"judge_model": _JUDGE, "force": False, "calibrated_judges_only": True})
+        (
+            "run-9",
+            {
+                "judge_model": _JUDGE,
+                "force": False,
+                "calibrated_judges_only": True,
+                "keyfact_model": KEYFACT_MODEL.model_id(),
+            },
+        )
+    ]
+
+
+def test_run_judges_sends_the_keyfact_model_in_the_request_body(backend: FakeBackend) -> None:
+    client = authenticated_client(API_URL, "secret")
+    backend.polls["run-9"] = 0
+
+    run_judges(client, "run-9", _JUDGE, 30, keyfact_model=_KEYFACT_MODEL)
+
+    assert [body["keyfact_model"] for _run_id, body in backend.judge_requests] == [_KEYFACT_MODEL]
+
+
+def test_judge_existing_runs_hands_the_keyfact_model_to_every_judge_pass(
+    backend: FakeBackend,
+) -> None:
+    client = authenticated_client(API_URL, "secret")
+    backend.polls.update({"r1": 0, "r2": 0})
+
+    run_grid.judge_existing_runs(client, ["r1", "r2"], _JUDGE, False, _KEYFACT_MODEL)
+
+    assert [(run_id, body["keyfact_model"]) for run_id, body in backend.judge_requests] == [
+        ("r1", _KEYFACT_MODEL),
+        ("r2", _KEYFACT_MODEL),
     ]
 
 
@@ -481,9 +513,20 @@ def test_judge_subcommand_defaults_to_the_second_judge_with_all_judges_on(
                 "judge_model": SECOND_JUDGE.model_id(),
                 "force": False,
                 "calibrated_judges_only": False,
+                "keyfact_model": KEYFACT_MODEL.model_id(),
             },
         )
     ]
+
+
+def test_judge_subcommand_passes_the_keyfact_model_option_on(
+    backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend.polls["r1"] = 0
+
+    _run_judge_command(monkeypatch, "--runs", "r1", "--keyfact-model", _KEYFACT_MODEL)
+
+    assert [body["keyfact_model"] for _run_id, body in backend.judge_requests] == [_KEYFACT_MODEL]
 
 
 def test_judge_subcommand_passes_the_calibrated_judges_only_flag_on(

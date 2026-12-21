@@ -31,7 +31,7 @@ from app.schemas.evaluation_set_api import (
     EvaluationSetListItemResponse,
 )
 from app.schemas.summary_spec import ProcessingStrategy
-from app.services.metrics.fact_level_judges import MAIN_JUDGE, SECOND_JUDGE
+from app.services.metrics.fact_level_judges import KEYFACT_MODEL, MAIN_JUDGE, SECOND_JUDGE
 
 log = structlog.get_logger(__name__)
 
@@ -263,9 +263,14 @@ def run_judges(
     judge_model: str,
     timeout_seconds: float,
     calibrated_judges_only: bool = False,
+    keyfact_model: str = KEYFACT_MODEL.model_id(),
 ) -> JudgePassMetrics:
     """POST /runs/{id}/judges and poll aggregate_metrics.judges until it finishes."""
-    request = JudgesRequest(judge_model=judge_model, calibrated_judges_only=calibrated_judges_only)
+    request = JudgesRequest(
+        judge_model=judge_model,
+        calibrated_judges_only=calibrated_judges_only,
+        keyfact_model=keyfact_model,
+    )
     _request_waiting_out_outage(
         client,
         "POST",
@@ -280,7 +285,11 @@ def run_judges(
 
 
 def judge_existing_runs(
-    client: httpx.Client, run_ids: list[str], judge_model: str, calibrated_judges_only: bool
+    client: httpx.Client,
+    run_ids: list[str],
+    judge_model: str,
+    calibrated_judges_only: bool,
+    keyfact_model: str,
 ) -> None:
     """One judge pass per run, one after another, each printed as a report row as soon as it ends."""
     print("| run | judge | status | error |")
@@ -289,7 +298,7 @@ def judge_existing_runs(
         timeout_seconds = fetch_run(client, run_id).entry_count * JUDGE_TIMEOUT_SECONDS_PER_ENTRY
         try:
             judge_pass = run_judges(
-                client, run_id, judge_model, timeout_seconds, calibrated_judges_only
+                client, run_id, judge_model, timeout_seconds, calibrated_judges_only, keyfact_model
             )
         except TimeoutError:
             print(f"| {run_id} | {judge_model} | timeout | |")
@@ -470,6 +479,12 @@ def main() -> None:
         action="store_true",
         help="skip SummarizationMetric and the AI-vs-golden pair",
     )
+    judge_command.add_argument(
+        "--keyfact-model",
+        default=KEYFACT_MODEL.model_id(),
+        metavar="PROVIDER:MODEL",
+        help=f"extracts the key facts set entries do not have yet; default {KEYFACT_MODEL.model_id()}",
+    )
     for command in (import_command, grid_command, judge_command):
         command.add_argument("--api-url", default="http://127.0.0.1:8000")
     args = parser.parse_args()
@@ -479,7 +494,9 @@ def main() -> None:
         import_sets(client, args.set_files)
         return
     if args.command == "judge":
-        judge_existing_runs(client, args.runs, args.judge, args.calibrated_judges_only)
+        judge_existing_runs(
+            client, args.runs, args.judge, args.calibrated_judges_only, args.keyfact_model
+        )
         return
     print_report_header()
     results = run_grid(client, args.sets, args.models, args.strategies, args.judge)

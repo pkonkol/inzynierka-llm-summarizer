@@ -25,7 +25,7 @@ from ..schemas.evaluation_run_api import (
 from ..schemas.evaluation_run_db import EvaluationRunDocument, EvaluationRunEntryDocument
 from ..services.evaluation_run_metrics import (
     aggregate_run_judgements_per_judge,
-    count_entries_with_other_keyfacts,
+    other_keyfact_models,
     run_judge_pass,
 )
 from ..services.evaluation_runner import run_evaluation_batch
@@ -262,7 +262,7 @@ async def judge_run(
             status_code=409, detail="Evaluation run must be finished before running the judges"
         )
 
-    await _refuse_keyfacts_of_another_model(document["evaluation_set_id"], keyfact_model)
+    await _refuse_pass_over_other_keyfacts(document["evaluation_set_id"], keyfact_model)
 
     if not await claim_judge_pass_for_queue(
         ObjectId(run_id), judge_model, request.calibrated_judges_only, keyfact_model
@@ -289,23 +289,12 @@ async def judge_run(
     return JudgesQueuedResponse(status="queued", run_id=run_id, judge_model=judge_model)
 
 
-async def _refuse_keyfacts_of_another_model(set_id: str, keyfact_model: str) -> None:
+async def _refuse_pass_over_other_keyfacts(set_id: str, keyfact_model: str) -> None:
     """409 before anything is written: one set's key facts come from one extractor."""
-    other_entries = await count_entries_with_other_keyfacts(set_id, keyfact_model)
-    if other_entries == 0:
+    other_models = await other_keyfact_models(set_id, keyfact_model)
+    if not other_models:
         return
-    set_doc = await get_evaluation_sets_collection().find_one(
-        {"_id": ObjectId(set_id)}, {"entries.keyfacts.model": 1}
-    )
-    if set_doc is None:
-        raise HTTPException(status_code=404, detail="Evaluation set not found")
-    stored_models = sorted(
-        {
-            entry["keyfacts"]["model"]
-            for entry in set_doc["entries"]
-            if entry.get("keyfacts") is not None and entry["keyfacts"]["model"] != keyfact_model
-        }
-    )
+    other_entries = sum(other_models.values())
     log.info(
         "judge pass refused, key facts of another model",
         set_id=set_id,
@@ -316,7 +305,7 @@ async def _refuse_keyfacts_of_another_model(set_id: str, keyfact_model: str) -> 
         status_code=409,
         detail=(
             f"{other_entries} entries of the evaluation set have key facts from "
-            f"{', '.join(stored_models)}; this pass would extract with {keyfact_model}"
+            f"{', '.join(sorted(other_models))}; this pass would extract with {keyfact_model}"
         ),
     )
 

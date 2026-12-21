@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
@@ -362,18 +363,26 @@ async def _judge_golden_and_ai(
     return golden_judgement, ai_judgement
 
 
-async def count_entries_with_other_keyfacts(set_id: str, keyfact_model: str) -> int:
-    """Entries of the set whose stored key facts another model extracted; entries without key facts do not count."""
+async def other_keyfact_models(set_id: str, keyfact_model: str) -> dict[str, int]:
+    """Models other than keyfact_model that extracted key facts of the set, with how many entries each holds."""
     set_doc = await get_evaluation_sets_collection().find_one(
         {"_id": ObjectId(set_id)}, {"entries.keyfacts": 1}
     )
     if set_doc is None:
         raise ValueError(f"evaluation set {set_id} not found")
-    return sum(
-        1
-        for set_entry in set_doc["entries"]
-        if set_entry.get("keyfacts") is not None and set_entry["keyfacts"]["model"] != keyfact_model
+    return dict(
+        Counter(
+            set_entry["keyfacts"]["model"]
+            for set_entry in set_doc["entries"]
+            if set_entry.get("keyfacts") is not None
+            and set_entry["keyfacts"]["model"] != keyfact_model
+        )
     )
+
+
+async def count_entries_with_other_keyfacts(set_id: str, keyfact_model: str) -> int:
+    """Entries of the set whose stored key facts another model extracted; entries without key facts do not count."""
+    return sum((await other_keyfact_models(set_id, keyfact_model)).values())
 
 
 async def _set_entry_keyfacts(

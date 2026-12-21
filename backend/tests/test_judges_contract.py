@@ -2,6 +2,7 @@
 """Acceptance criteria of the calibrated judge pass: endpoint, resumable per-judge storage, shared key facts and golden judgements, aggregates."""
 
 import copy
+import re
 import sys
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
@@ -15,7 +16,11 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.routers import evaluation_runs as evaluation_runs_router
-from app.schemas.evaluation_run_api import EvaluationRunEntryResponse
+from app.schemas.evaluation_run_api import (
+    EvaluationRunEntryResponse,
+    JudgePassMetrics,
+    JudgesRequest,
+)
 from app.schemas.judges import (
     AlignmentJudgement,
     CoherenceJudgement,
@@ -27,6 +32,7 @@ from app.schemas.judges import (
 )
 from app.schemas.shared_metrics import DeepevalItem
 from app.schemas.usage import UsageMetadata
+from app.services import evaluation_run_metrics
 from app.services.evaluation_run_metrics import aggregate_run_judgements, run_judge_pass
 from app.services.llm import LlmOutputError
 from app.services.metrics import judge_summary
@@ -715,6 +721,65 @@ async def test_stored_keyfacts_are_used_without_extracting_again(
     assert all(call["keyfacts"] == ["Stored fact."] for call in summary_calls)
 
 
+def _stored_keyfacts(model_id: str) -> dict:
+    return {"keyfacts": ["Stored fact."], "model": model_id}
+
+
+async def test_missing_keyfacts_are_extracted_and_stored_with_the_requested_keyfact_model(
+    mongo: SimpleNamespace, judge_calls: list[dict]
+) -> None:
+    run_id = _seed(mongo, [_run_entry("e1")], [_set_entry("e1")])
+
+    await run_judge_pass(run_id, SECOND_ID, keyfact_model=MAIN_ID)
+
+    extractions = [call for call in judge_calls if call["kind"] == "extract_keyfacts"]
+    assert [call["judge"] for call in extractions] == [MAIN_ID]
+    assert _stored_set_entry(mongo, "e1")["keyfacts"] == {"keyfacts": KEYFACTS, "model": MAIN_ID}
+
+
+async def test_keyfacts_stored_by_the_requested_keyfact_model_are_reused_without_extracting(
+    mongo: SimpleNamespace, judge_calls: list[dict]
+) -> None:
+    run_id = _seed(
+        mongo, [_run_entry("e1")], [_set_entry("e1", keyfacts=_stored_keyfacts(MAIN_ID))]
+    )
+
+    await run_judge_pass(run_id, SECOND_ID, keyfact_model=MAIN_ID)
+
+    assert [call for call in judge_calls if call["kind"] == "extract_keyfacts"] == []
+    summary_calls = [call for call in judge_calls if call["kind"] == "judge_summary"]
+    assert summary_calls
+    assert all(call["keyfacts"] == ["Stored fact."] for call in summary_calls)
+    assert mongo.runs.documents[0]["aggregate_metrics"]["judges"]["status"] == "completed"
+
+
+@pytest.mark.parametrize(
+    ("stored_model", "requested_model"),
+    [
+        pytest.param(SECOND_ID, MAIN_ID, id="stored_by_default_model_requested_another"),
+        pytest.param(MAIN_ID, None, id="stored_by_another_model_default_requested"),
+    ],
+)
+async def test_keyfacts_from_another_model_fail_the_pass_and_stay_untouched(
+    mongo: SimpleNamespace,
+    judge_calls: list[dict],
+    stored_model: str,
+    requested_model: str | None,
+) -> None:
+    stored = _stored_keyfacts(stored_model)
+    run_id = _seed(mongo, [_run_entry("e1")], [_set_entry("e1", keyfacts=stored)])
+    options = {} if requested_model is None else {"keyfact_model": requested_model}
+
+    with pytest.raises(ValueError):
+        await run_judge_pass(run_id, SECOND_ID, **options)
+
+    status = mongo.runs.documents[0]["aggregate_metrics"]["judges"]
+    assert status["status"] == "failed"
+    assert status["error"]
+    assert judge_calls == []
+    assert _stored_set_entry(mongo, "e1")["keyfacts"] == stored
+
+
 async def test_golden_summary_is_judged_once_per_judge_and_stored_on_the_set_entry(
     mongo: SimpleNamespace, judge_calls: list[dict]
 ) -> None:
@@ -1306,6 +1371,45 @@ def test_calibration_is_known_for_both_judges_keyed_by_model_id() -> None:
             assert 0.0 <= rates.tnr <= 1.0
 
 
+# ---------------------------------------------------------------- keyfact model bookkeeping
+
+
+def test_judges_request_defaults_to_the_keyfact_model_of_the_calibration_sample() -> None:
+    assert JudgesRequest().keyfact_model == KEYFACT_MODEL.model_id()
+
+
+def test_a_stored_judge_pass_without_keyfact_model_reads_as_the_default_keyfact_model() -> None:
+    assert JudgePassMetrics.model_validate({"status": "completed"}).keyfact_model == (
+        KEYFACT_MODEL.model_id()
+    )
+
+
+async def test_count_entries_with_other_keyfacts_counts_only_entries_extracted_by_another_model(
+    mongo: SimpleNamespace,
+) -> None:
+    mongo.sets.documents.append(
+        _set_document(
+            [
+                _set_entry("e1", keyfacts=_stored_keyfacts(SECOND_ID)),
+                _set_entry("e2", keyfacts=_stored_keyfacts(MAIN_ID)),
+                _set_entry("e3"),
+                _set_entry("e4", keyfacts=_stored_keyfacts(SECOND_ID)),
+            ]
+        )
+    )
+
+    assert await evaluation_run_metrics.count_entries_with_other_keyfacts(SET_ID, SECOND_ID) == 1
+    assert await evaluation_run_metrics.count_entries_with_other_keyfacts(SET_ID, MAIN_ID) == 2
+
+
+async def test_count_entries_with_other_keyfacts_is_zero_for_a_set_without_keyfacts(
+    mongo: SimpleNamespace,
+) -> None:
+    mongo.sets.documents.append(_set_document([_set_entry("e1"), _set_entry("e2")]))
+
+    assert await evaluation_run_metrics.count_entries_with_other_keyfacts(SET_ID, MAIN_ID) == 0
+
+
 # ---------------------------------------------------------------- HTTP
 
 
@@ -1322,7 +1426,11 @@ def scheduled_passes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, bo
     scheduled: list[tuple[str, str, bool]] = []
 
     async def fake_run_judge_pass(
-        run_id: str, judge_model: str, force: bool = False, calibrated_judges_only: bool = False
+        run_id: str,
+        judge_model: str,
+        force: bool = False,
+        calibrated_judges_only: bool = False,
+        keyfact_model: str = KEYFACT_MODEL.model_id(),
     ) -> None:
         scheduled.append((run_id, judge_model, force))
 
@@ -1333,6 +1441,8 @@ def scheduled_passes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, bo
 def _seed_finished_run(mongo: SimpleNamespace, **kwargs: Any) -> str:
     run = _run_document([_run_entry("e1")], **kwargs)
     mongo.runs.documents.append(run)
+    if not mongo.sets.documents:
+        mongo.sets.documents.append(_set_document([_set_entry("e1")]))
     return str(run["_id"])
 
 
@@ -1354,12 +1464,34 @@ def calibrated_flags_scheduled(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     flags: list[bool] = []
 
     async def fake_run_judge_pass(
-        run_id: str, judge_model: str, force: bool = False, calibrated_judges_only: bool = False
+        run_id: str,
+        judge_model: str,
+        force: bool = False,
+        calibrated_judges_only: bool = False,
+        keyfact_model: str = KEYFACT_MODEL.model_id(),
     ) -> None:
         flags.append(calibrated_judges_only)
 
     _patch_everywhere(monkeypatch, "run_judge_pass", fake_run_judge_pass)
     return flags
+
+
+@pytest.fixture
+def keyfact_models_scheduled(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The keyfact_model each scheduled judge pass was started with."""
+    keyfact_models: list[str] = []
+
+    async def fake_run_judge_pass(
+        run_id: str,
+        judge_model: str,
+        force: bool = False,
+        calibrated_judges_only: bool = False,
+        keyfact_model: str = "not passed",
+    ) -> None:
+        keyfact_models.append(keyfact_model)
+
+    _patch_everywhere(monkeypatch, "run_judge_pass", fake_run_judge_pass)
+    return keyfact_models
 
 
 def test_posting_calibrated_judges_only_schedules_the_pass_with_the_flag(
@@ -1470,6 +1602,125 @@ def test_an_unsupported_or_malformed_judge_model_is_rejected(
 
     assert response.status_code == 422
     assert scheduled_passes == []
+
+
+def test_posting_a_keyfact_model_schedules_the_pass_with_it_and_records_it_on_the_run(
+    client: TestClient, mongo: SimpleNamespace, keyfact_models_scheduled: list[str]
+) -> None:
+    run_id = _seed_finished_run(mongo)
+
+    response = client.post(
+        f"{PREFIX}/runs/{run_id}/judges", json={"judge_model": SECOND_ID, "keyfact_model": MAIN_ID}
+    )
+
+    assert response.status_code == 200
+    assert keyfact_models_scheduled == [MAIN_ID]
+    assert mongo.runs.documents[0]["aggregate_metrics"]["judges"]["keyfact_model"] == MAIN_ID
+
+
+def test_posting_without_a_keyfact_model_schedules_the_pass_with_the_default_one(
+    client: TestClient, mongo: SimpleNamespace, keyfact_models_scheduled: list[str]
+) -> None:
+    run_id = _seed_finished_run(mongo)
+
+    response = client.post(f"{PREFIX}/runs/{run_id}/judges")
+
+    assert response.status_code == 200
+    assert keyfact_models_scheduled == [KEYFACT_MODEL.model_id()]
+    stored_pass = mongo.runs.documents[0]["aggregate_metrics"]["judges"]
+    assert stored_pass["keyfact_model"] == KEYFACT_MODEL.model_id()
+
+
+@pytest.mark.parametrize(
+    "keyfact_model",
+    [
+        pytest.param("openrouter:made-up/model", id="unsupported_name"),
+        pytest.param("nosuchprovider:tencent/hy4-flash", id="unsupported_provider"),
+        pytest.param("tencent/hy4-flash", id="missing_provider"),
+        pytest.param("", id="empty"),
+    ],
+)
+def test_an_unsupported_or_malformed_keyfact_model_is_rejected(
+    client: TestClient,
+    mongo: SimpleNamespace,
+    keyfact_models_scheduled: list[str],
+    keyfact_model: str,
+) -> None:
+    run_id = _seed_finished_run(mongo)
+
+    response = client.post(f"{PREFIX}/runs/{run_id}/judges", json={"keyfact_model": keyfact_model})
+
+    assert response.status_code == 422
+    assert keyfact_models_scheduled == []
+    assert "judges" not in mongo.runs.documents[0]["aggregate_metrics"]
+
+
+@pytest.mark.parametrize(
+    ("body", "stored_model", "requested_model"),
+    [
+        pytest.param({"keyfact_model": MAIN_ID}, SECOND_ID, MAIN_ID, id="another_model_requested"),
+        pytest.param({}, MAIN_ID, SECOND_ID, id="default_model_requested"),
+    ],
+)
+def test_keyfacts_of_another_model_refuse_the_pass_with_409_and_change_nothing(
+    client: TestClient,
+    mongo: SimpleNamespace,
+    keyfact_models_scheduled: list[str],
+    body: dict,
+    stored_model: str,
+    requested_model: str,
+) -> None:
+    mongo.sets.documents.append(
+        _set_document(
+            [
+                _set_entry("e1", keyfacts=_stored_keyfacts(stored_model)),
+                _set_entry("e2", keyfacts=_stored_keyfacts(stored_model)),
+                _set_entry("e3"),
+            ]
+        )
+    )
+    earlier_pass = {"status": "completed", "judge_model": MAIN_ID, "updated_entries": 1}
+    run_id = _seed_finished_run(mongo, judges_status=copy.deepcopy(earlier_pass))
+
+    response = client.post(
+        f"{PREFIX}/runs/{run_id}/judges", json={"judge_model": SECOND_ID, **body}
+    )
+
+    assert response.status_code == 409
+    detail = str(response.json()["detail"])
+    assert re.search(r"\b2\b", detail)
+    assert requested_model in detail
+    assert stored_model in detail
+    assert mongo.runs.documents[0]["aggregate_metrics"]["judges"] == earlier_pass
+    assert keyfact_models_scheduled == []
+
+
+def test_keyfacts_of_the_requested_model_do_not_refuse_the_pass(
+    client: TestClient, mongo: SimpleNamespace, keyfact_models_scheduled: list[str]
+) -> None:
+    mongo.sets.documents.append(
+        _set_document([_set_entry("e1", keyfacts=_stored_keyfacts(MAIN_ID)), _set_entry("e2")])
+    )
+    run_id = _seed_finished_run(mongo)
+
+    response = client.post(f"{PREFIX}/runs/{run_id}/judges", json={"keyfact_model": MAIN_ID})
+
+    assert response.status_code == 200
+    assert keyfact_models_scheduled == [MAIN_ID]
+
+
+def test_a_judge_pass_stored_without_keyfact_model_is_returned_as_the_default_one(
+    client: TestClient, mongo: SimpleNamespace
+) -> None:
+    run_id = _seed_finished_run(
+        mongo, judges_status={"status": "completed", "judge_model": MAIN_ID}
+    )
+
+    response = client.get(f"{PREFIX}/runs/{run_id}")
+
+    assert response.status_code == 200
+    stored_pass = response.json()["aggregate_metrics"]["judges"]
+    assert stored_pass["keyfact_model"] == KEYFACT_MODEL.model_id()
 
 
 def test_judges_for_a_missing_run_is_404(

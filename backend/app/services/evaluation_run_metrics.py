@@ -62,7 +62,11 @@ async def reset_run_judgements(run_id: str, judge_model: str) -> None:
 
 @track_background_work("judge_pass")
 async def run_judge_pass(
-    run_id: str, judge_model: str, force: bool = False, calibrated_judges_only: bool = False
+    run_id: str,
+    judge_model: str,
+    force: bool = False,
+    calibrated_judges_only: bool = False,
+    keyfact_model: str = KEYFACT_MODEL.model_id(),
 ) -> None:
     """Judges every completed entry this judge has not judged yet, one entry at a time.
 
@@ -70,12 +74,18 @@ async def run_judge_pass(
     restart mid-pass resumes from whatever is left instead of paying the judge twice.
     With force, this judge's results are dropped first; other judges' results stay.
     calibrated_judges_only leaves out SummarizationMetric and the AI-vs-golden pair.
+    Key facts a set entry does not have yet are extracted with keyfact_model.
     """
     structlog.contextvars.bind_contextvars(run_id=run_id, judge_model=judge_model)
     try:
         if force:
             await _reset_or_fail_pass(run_id, judge_model)
-        await _judge_run_entries(run_id, JudgeModelRef.parse(judge_model), calibrated_judges_only)
+        await _judge_run_entries(
+            run_id,
+            JudgeModelRef.parse(judge_model),
+            calibrated_judges_only,
+            JudgeModelRef.parse(keyfact_model),
+        )
     finally:
         structlog.contextvars.unbind_contextvars("run_id", "judge_model")
 
@@ -93,7 +103,7 @@ async def _reset_or_fail_pass(run_id: str, judge_model: str) -> None:
 
 
 async def _judge_run_entries(
-    run_id: str, judge: JudgeModelRef, calibrated_judges_only: bool
+    run_id: str, judge: JudgeModelRef, calibrated_judges_only: bool, keyfact_model: JudgeModelRef
 ) -> None:
     run_doc = await get_evaluation_runs_collection().find_one(
         {"_id": ObjectId(run_id)},
@@ -131,6 +141,7 @@ async def _judge_run_entries(
     skipped_entries = 0
     already_scored_entries = 0
     try:
+        await _require_one_keyfact_model(set_id, keyfact_model)
         for entry in run_doc["entries"]:
             if entry["status"] != "completed":
                 skipped_entries += 1
@@ -143,6 +154,7 @@ async def _judge_run_entries(
                 entry["entry_id"],
                 judge,
                 calibrated_judges_only,
+                keyfact_model,
             )
             if judged:
                 updated_entries += 1
@@ -168,6 +180,16 @@ async def _judge_run_entries(
     )
 
 
+async def _require_one_keyfact_model(set_id: str, keyfact_model: JudgeModelRef) -> None:
+    """Raises before any judge is paid when the set already holds key facts of another model."""
+    other_entries = await count_entries_with_other_keyfacts(set_id, keyfact_model.model_id())
+    if other_entries:
+        raise ValueError(
+            f"{other_entries} entries of evaluation set {set_id} have key facts from another model "
+            f"than {keyfact_model.model_id()}"
+        )
+
+
 async def _judge_entry_if_missing(
     run_id: str,
     set_id: str,
@@ -175,6 +197,7 @@ async def _judge_entry_if_missing(
     entry_id: str,
     judge: JudgeModelRef,
     calibrated_judges_only: bool,
+    keyfact_model: JudgeModelRef,
 ) -> bool:
     """Whether the entry needed this judge; False when every judgement was already stored.
 
@@ -186,7 +209,7 @@ async def _judge_entry_if_missing(
     missing = _missing_judgements(entry, set_entry, judge, calibrated_judges_only)
     if not missing.anything:
         return False
-    await _judge_entry(run_id, set_id, language, entry, set_entry, missing, judge)
+    await _judge_entry(run_id, set_id, language, entry, set_entry, missing, judge, keyfact_model)
     return True
 
 
@@ -260,12 +283,15 @@ async def _judge_entry(
     set_entry: dict[str, Any],
     missing: _MissingJudgements,
     judge: JudgeModelRef,
+    keyfact_model: JudgeModelRef,
 ) -> None:
     entry_id = entry["entry_id"]
     log.debug("judging run entry", entry_id=entry_id)
     ai_summary = entry["ai_summary"].strip()
 
-    summaries_call = _judge_golden_and_ai(set_id, set_entry, ai_summary, language, missing, judge)
+    summaries_call = _judge_golden_and_ai(
+        set_id, set_entry, ai_summary, language, missing, judge, keyfact_model
+    )
     pair_call = (
         _pairwise(judge, set_entry["input_text"], ai_summary, set_entry["golden_summary"])
         if missing.pair
@@ -293,6 +319,7 @@ async def _judge_golden_and_ai(
     language: str,
     missing: _MissingJudgements,
     judge: JudgeModelRef,
+    keyfact_model: JudgeModelRef,
 ) -> tuple[SummaryJudgement | None, SummaryJudgement | None]:
     """Both need the set entry's key facts; an unusable extraction gives both an error judgement."""
     if not missing.summaries:
@@ -300,7 +327,7 @@ async def _judge_golden_and_ai(
 
     log.debug("judging golden and ai summaries", entry_id=set_entry["entry_id"])
     try:
-        keyfacts = await _set_entry_keyfacts(set_id, set_entry, language)
+        keyfacts = await _set_entry_keyfacts(set_id, set_entry, language, keyfact_model)
     except LlmOutputError as error:
         log.exception("keyfact answer unusable", entry_id=set_entry["entry_id"])
         failed = SummaryJudgement(
@@ -335,13 +362,38 @@ async def _judge_golden_and_ai(
     return golden_judgement, ai_judgement
 
 
-async def _set_entry_keyfacts(set_id: str, set_entry: dict[str, Any], language: str) -> list[str]:
-    """Extracted once per set entry and shared by every run and judge of the set."""
-    if set_entry.get("keyfacts") is not None:
-        return set_entry["keyfacts"]["keyfacts"]
+async def count_entries_with_other_keyfacts(set_id: str, keyfact_model: str) -> int:
+    """Entries of the set whose stored key facts another model extracted; entries without key facts do not count."""
+    set_doc = await get_evaluation_sets_collection().find_one(
+        {"_id": ObjectId(set_id)}, {"entries.keyfacts": 1}
+    )
+    if set_doc is None:
+        raise ValueError(f"evaluation set {set_id} not found")
+    return sum(
+        1
+        for set_entry in set_doc["entries"]
+        if set_entry.get("keyfacts") is not None and set_entry["keyfacts"]["model"] != keyfact_model
+    )
 
-    keyfacts = await extract_keyfacts(set_entry["input_text"], language, KEYFACT_MODEL)
-    stored = SourceKeyfacts(keyfacts=keyfacts, model=KEYFACT_MODEL.model_id())
+
+async def _set_entry_keyfacts(
+    set_id: str, set_entry: dict[str, Any], language: str, keyfact_model: JudgeModelRef
+) -> list[str]:
+    """Extracted once per set entry and shared by every run and judge of the set, so one set never mixes extractors."""
+    stored_keyfacts = set_entry.get("keyfacts")
+    if stored_keyfacts is not None:
+        if stored_keyfacts["model"] != keyfact_model.model_id():
+            raise ValueError(
+                f"set entry {set_entry['entry_id']} has key facts from {stored_keyfacts['model']}, "
+                f"the pass extracts with {keyfact_model.model_id()}"
+            )
+        return stored_keyfacts["keyfacts"]
+
+    log.debug(
+        "extracting key facts", entry_id=set_entry["entry_id"], model=keyfact_model.model_id()
+    )
+    keyfacts = await extract_keyfacts(set_entry["input_text"], language, keyfact_model)
+    stored = SourceKeyfacts(keyfacts=keyfacts, model=keyfact_model.model_id())
     await get_evaluation_sets_collection().update_one(
         {"_id": ObjectId(set_id), "entries.entry_id": set_entry["entry_id"]},
         {"$set": {"entries.$.keyfacts": stored.model_dump()}},

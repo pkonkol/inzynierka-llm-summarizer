@@ -93,7 +93,7 @@ export const runJudges = (runId: string, judgeModel: string): Promise<JudgesQueu
       judge_model: judgeModel,
       force: false,
       calibrated_judges_only: false,
-    } satisfies JudgesRequest),
+    } satisfies Omit<JudgesRequest, "keyfact_model">),
   });
 
 export const deleteEvaluationRun = (runId: string): Promise<EvaluationRunDeletedResponse> =>

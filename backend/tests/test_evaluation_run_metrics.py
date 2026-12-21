@@ -11,6 +11,7 @@ from pymongo.errors import AutoReconnect
 from app.core import mongo
 from app.schemas.judges import SummaryJudgement
 from app.services import evaluation_run_metrics
+from app.services.metrics.fact_level_judges import KEYFACT_MODEL
 
 _RUN_ID = "507f1f77bcf86cd799439011"
 
@@ -118,7 +119,7 @@ class _FakeRunsCollection:
 
 
 class _FakeSetsCollection:
-    """Serves the set's language and, for the one-entry projection, the stored set entry."""
+    """Serves the set's language, its entries' key facts and, for the one-entry projection, the stored set entry."""
 
     def __init__(self, set_entry: dict) -> None:
         self.set_entry = set_entry
@@ -126,6 +127,8 @@ class _FakeSetsCollection:
     async def find_one(self, _query: dict, projection: dict | None = None) -> dict:
         if projection is not None and "entries.$" in projection:
             return {"entries": [copy.deepcopy(self.set_entry)]}
+        if projection is not None and "entries.keyfacts" in projection:
+            return {"entries": [{"keyfacts": self.set_entry.get("keyfacts")}]}
         return {"language": "en"}
 
     async def update_one(self, *_: object, **__: object) -> None:
@@ -168,7 +171,7 @@ def stored_run(monkeypatch: pytest.MonkeyPatch) -> _FakeRunsCollection:
         "entry_id": "any",
         "input_text": "Source text.",
         "golden_summary": None,
-        "keyfacts": {"keyfacts": ["A fact."]},
+        "keyfacts": {"keyfacts": ["A fact."], "model": KEYFACT_MODEL.model_id()},
     }
 
     async def judge_summary(*_: object) -> SummaryJudgement:

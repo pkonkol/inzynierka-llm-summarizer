@@ -5,7 +5,7 @@ from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
-from ..services.metrics.fact_level_judges import MAIN_JUDGE
+from ..services.metrics.fact_level_judges import KEYFACT_MODEL, MAIN_JUDGE
 from .base import ApiModel
 from .context_expansion import ContextExpansionMode, ContextExpansionResult
 from .job_api import check_context_expansion_settings
@@ -37,6 +37,7 @@ class JudgePassMetrics(ApiModel):
     temperature: float | None = None
     judge_model: str | None = None
     calibrated_judges_only: bool = False
+    keyfact_model: str = KEYFACT_MODEL.model_id()
 
 
 class EvaluationRunAggregateMetrics(ApiModel):
@@ -180,6 +181,9 @@ class JudgesRequest(ApiModel):
     calibrated_judges_only: bool = (
         False  # skip SummarizationMetric and the AI-vs-golden pair, the judges without TPR/TNR
     )
+    keyfact_model: str = (
+        KEYFACT_MODEL.model_id()
+    )  # extracts the key facts the set entries do not have yet
 
 
 class JudgesQueuedResponse(ApiModel):

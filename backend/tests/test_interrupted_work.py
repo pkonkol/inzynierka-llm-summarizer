@@ -5,6 +5,9 @@ from bson import ObjectId
 
 from app.core.config import settings
 from app.services import interrupted_work
+from app.services.metrics.fact_level_judges import KEYFACT_MODEL
+
+KEYFACT_MODEL_ID = "openrouter:keyfact-extractor"
 
 
 def _empty_cursor() -> MagicMock:
@@ -35,6 +38,15 @@ def sets_collection(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     collection.find = MagicMock(return_value=_empty_cursor())
     monkeypatch.setattr(interrupted_work, "get_evaluation_sets_collection", lambda: collection)
     return collection
+
+
+async def _claim_judge_pass(keyfact_model: str = KEYFACT_MODEL_ID) -> bool:
+    return await interrupted_work.claim_judge_pass_for_queue(
+        ObjectId(),
+        "openrouter:judge",
+        calibrated_judges_only=False,
+        keyfact_model=keyfact_model,
+    )
 
 
 async def test_claim_succeeds_only_when_the_conditional_update_matched(
@@ -129,7 +141,7 @@ async def test_judge_claim_requires_a_finished_run_and_resets_the_pass(
     runs_collection: AsyncMock,
 ) -> None:
     runs_collection.update_one.return_value.modified_count = 1
-    assert await interrupted_work.claim_judge_pass_for_queue(ObjectId(), "openrouter:judge") is True
+    assert await _claim_judge_pass() is True
 
     query, update = runs_collection.update_one.call_args.args
     assert query["status"] == {"$nin": ["pending", "running"]}
@@ -143,9 +155,7 @@ async def test_judge_claim_requires_a_finished_run_and_resets_the_pass(
     assert new_pass["resume_attempts"] == 0
 
     runs_collection.update_one.return_value.modified_count = 0
-    assert (
-        await interrupted_work.claim_judge_pass_for_queue(ObjectId(), "openrouter:judge") is False
-    )
+    assert await _claim_judge_pass() is False
 
 
 async def test_claim_judge_pass_records_provenance(
@@ -155,7 +165,7 @@ async def test_claim_judge_pass_records_provenance(
     monkeypatch.setattr(settings, "llm_temperature", 1.0)
     runs_collection.update_one.return_value.modified_count = 1
 
-    await interrupted_work.claim_judge_pass_for_queue(ObjectId(), "openrouter:judge")
+    await _claim_judge_pass()
 
     new_pass = runs_collection.update_one.call_args.args[1]["$set"]["aggregate_metrics.judges"]
     assert (new_pass["git_sha"], new_pass["temperature"], new_pass["judge_model"]) == (
@@ -163,6 +173,23 @@ async def test_claim_judge_pass_records_provenance(
         1.0,
         "openrouter:judge",
     )
+
+
+async def test_claim_judge_pass_records_the_keyfact_model(runs_collection: AsyncMock) -> None:
+    runs_collection.update_one.return_value.modified_count = 1
+
+    await _claim_judge_pass(keyfact_model=KEYFACT_MODEL_ID)
+
+    new_pass = runs_collection.update_one.call_args.args[1]["$set"]["aggregate_metrics.judges"]
+    assert new_pass["keyfact_model"] == KEYFACT_MODEL_ID
+
+
+def test_judge_pass_provenance_records_the_keyfact_model() -> None:
+    provenance = interrupted_work.judge_pass_provenance(
+        "openrouter:judge", calibrated_judges_only=False, keyfact_model=KEYFACT_MODEL_ID
+    )
+
+    assert provenance["keyfact_model"] == KEYFACT_MODEL_ID
 
 
 async def test_judge_passes_are_resumed_by_attempt_budget_not_heartbeat(
@@ -178,30 +205,25 @@ async def test_judge_passes_are_resumed_by_attempt_budget_not_heartbeat(
     assert "aggregate_metrics.judges.heartbeat_at" not in judge_query
 
 
-async def test_a_resumed_judge_pass_keeps_the_judge_it_was_claimed_with(
-    runs_collection: AsyncMock,
-    jobs_collection: AsyncMock,
-    sets_collection: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def _resume_stored_judge_pass(
+    runs_collection: AsyncMock, monkeypatch: pytest.MonkeyPatch, stored_pass: dict
+) -> list[tuple[str, str, bool, str]]:
+    """What the restart loop hands to run_judge_pass: (run id, judge, calibrated flag, keyfact model)."""
     run_id = ObjectId()
-    interrupted_pass = {
-        "_id": run_id,
-        "aggregate_metrics": {
-            "judges": {
-                "status": "running",
-                "judge_model": "openrouter:second",
-                "calibrated_judges_only": True,
-            }
-        },
-    }
     one_pass = MagicMock()
-    one_pass.__aiter__.return_value = iter([interrupted_pass])
+    one_pass.__aiter__.return_value = iter(
+        [{"_id": run_id, "aggregate_metrics": {"judges": stored_pass}}]
+    )
     runs_collection.find = MagicMock(side_effect=[_empty_cursor(), one_pass])
-    resumed: list[tuple[str, str, bool]] = []
+    resumed: list[tuple[str, str, bool, str]] = []
 
-    def fake_pass(resumed_run_id: str, judge_model: str, calibrated_judges_only: bool) -> str:
-        resumed.append((resumed_run_id, judge_model, calibrated_judges_only))
+    def fake_pass(
+        resumed_run_id: str,
+        judge_model: str,
+        calibrated_judges_only: bool,
+        keyfact_model: str = "not passed",
+    ) -> str:
+        resumed.append((resumed_run_id, judge_model, calibrated_judges_only, keyfact_model))
         return "judge pass"
 
     monkeypatch.setattr(interrupted_work, "run_judge_pass", fake_pass)
@@ -209,7 +231,61 @@ async def test_a_resumed_judge_pass_keeps_the_judge_it_was_claimed_with(
 
     await interrupted_work._resume_resumable_work()
 
-    assert resumed == [(str(run_id), "openrouter:second", True)]
+    assert [call[0] for call in resumed] == [str(run_id)]
+    return resumed
+
+
+async def test_a_resumed_judge_pass_keeps_the_judge_it_was_claimed_with(
+    runs_collection: AsyncMock,
+    jobs_collection: AsyncMock,
+    sets_collection: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored_pass = {
+        "status": "running",
+        "judge_model": "openrouter:second",
+        "calibrated_judges_only": True,
+    }
+
+    [
+        (_run_id, judge_model, calibrated_judges_only, _keyfact_model)
+    ] = await _resume_stored_judge_pass(runs_collection, monkeypatch, stored_pass)
+
+    assert (judge_model, calibrated_judges_only) == ("openrouter:second", True)
+
+
+async def test_a_resumed_judge_pass_keeps_the_keyfact_model_it_was_claimed_with(
+    runs_collection: AsyncMock,
+    jobs_collection: AsyncMock,
+    sets_collection: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored_pass = {
+        "status": "running",
+        "judge_model": "openrouter:second",
+        "keyfact_model": KEYFACT_MODEL_ID,
+    }
+
+    [(_run_id, _judge_model, _calibrated, keyfact_model)] = await _resume_stored_judge_pass(
+        runs_collection, monkeypatch, stored_pass
+    )
+
+    assert keyfact_model == KEYFACT_MODEL_ID
+
+
+async def test_a_resumed_judge_pass_stored_without_keyfact_model_resumes_with_the_default_one(
+    runs_collection: AsyncMock,
+    jobs_collection: AsyncMock,
+    sets_collection: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored_pass = {"status": "running", "judge_model": "openrouter:second"}
+
+    [(_run_id, _judge_model, _calibrated, keyfact_model)] = await _resume_stored_judge_pass(
+        runs_collection, monkeypatch, stored_pass
+    )
+
+    assert keyfact_model == KEYFACT_MODEL.model_id()
 
 
 async def test_runs_expire_on_the_heartbeat_rather_than_creation_time(

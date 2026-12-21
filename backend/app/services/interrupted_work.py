@@ -84,13 +84,16 @@ async def claim_evaluation_run_for_resume(
     return result.modified_count == 1
 
 
-def judge_pass_provenance(judge_model: str, calibrated_judges_only: bool) -> dict[str, Any]:
+def judge_pass_provenance(
+    judge_model: str, calibrated_judges_only: bool, keyfact_model: str
+) -> dict[str, Any]:
     """What a judge pass records about the code, settings and judges it scored with."""
     return {
         "git_sha": settings.git_sha,
         "temperature": settings.llm_temperature,
         "judge_model": judge_model,
         "calibrated_judges_only": calibrated_judges_only,
+        "keyfact_model": keyfact_model,
     }
 
 
@@ -127,7 +130,7 @@ async def claim_golden_metrics_pass_for_queue(set_id: ObjectId) -> bool:
 
 
 async def claim_judge_pass_for_queue(
-    run_id: ObjectId, judge_model: str, calibrated_judges_only: bool = False
+    run_id: ObjectId, judge_model: str, calibrated_judges_only: bool, keyfact_model: str
 ) -> bool:
     """Takes the judge pass of a finished run for POST .../judges. False means it is not claimable.
 
@@ -154,7 +157,7 @@ async def claim_judge_pass_for_queue(
                     "status": "pending",
                     "heartbeat_at": datetime.now(UTC),
                     "resume_attempts": 0,
-                    **judge_pass_provenance(judge_model, calibrated_judges_only),
+                    **judge_pass_provenance(judge_model, calibrated_judges_only, keyfact_model),
                 }
             }
         },
@@ -228,6 +231,7 @@ async def _resume_resumable_work() -> None:
                 str(run["_id"]),
                 judge_pass.judge_model,
                 calibrated_judges_only=judge_pass.calibrated_judges_only,
+                keyfact_model=judge_pass.keyfact_model,
             ),
             kind="judge_pass",
         )

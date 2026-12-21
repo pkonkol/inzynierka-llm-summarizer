@@ -1285,7 +1285,8 @@
                 "default": {
                   "judge_model": "openrouter:tencent/hy4-flash",
                   "force": false,
-                  "calibrated_judges_only": false
+                  "calibrated_judges_only": false,
+                  "keyfact_model": "openrouter:deepseek/deepseek-v4-pro-0813"
                 }
               }
             }
@@ -4335,6 +4336,11 @@
             "type": "boolean",
             "title": "Calibrated Judges Only",
             "default": false
+          },
+          "keyfact_model": {
+            "type": "string",
+            "title": "Keyfact Model",
+            "default": "openrouter:deepseek/deepseek-v4-pro-0813"
           }
         },
         "type": "object",
@@ -4351,7 +4357,8 @@
           "git_sha",
           "temperature",
           "judge_model",
-          "calibrated_judges_only"
+          "calibrated_judges_only",
+          "keyfact_model"
         ],
         "title": "JudgePassMetrics",
         "description": "Progress of the judge pass, which runs separately from the run itself.\n\ngit_sha, temperature and judge_model describe the pass as it was claimed; the judge behind a\ngiven score is the judge_model stored with that score."
@@ -4492,6 +4499,11 @@
             "type": "boolean",
             "title": "Calibrated Judges Only",
             "default": false
+          },
+          "keyfact_model": {
+            "type": "string",
+            "title": "Keyfact Model",
+            "default": "openrouter:deepseek/deepseek-v4-pro-0813"
           }
         },
         "type": "object",

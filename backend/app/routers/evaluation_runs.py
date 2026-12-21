@@ -23,7 +23,11 @@ from ..schemas.evaluation_run_api import (
     JudgesRequest,
 )
 from ..schemas.evaluation_run_db import EvaluationRunDocument, EvaluationRunEntryDocument
-from ..services.evaluation_run_metrics import aggregate_run_judgements_per_judge, run_judge_pass
+from ..services.evaluation_run_metrics import (
+    aggregate_run_judgements_per_judge,
+    count_entries_with_other_keyfacts,
+    run_judge_pass,
+)
 from ..services.evaluation_runner import run_evaluation_batch
 from ..services.interrupted_work import (
     claim_evaluation_run_for_resume,
@@ -250,20 +254,28 @@ async def judge_run(
     request: JudgesRequest = JudgesRequest(),  # noqa: B008 - no body means the main judge
 ) -> JudgesQueuedResponse:
     judge_model = _supported_judge_model(request.judge_model)
-    document = await find_evaluation_run_or_404(run_id, {"status": 1})
+    keyfact_model = _supported_judge_model(request.keyfact_model)
+    document = await find_evaluation_run_or_404(run_id, {"status": 1, "evaluation_set_id": 1})
 
     if document["status"] in {"pending", "running"}:
         raise HTTPException(
             status_code=409, detail="Evaluation run must be finished before running the judges"
         )
 
+    await _refuse_keyfacts_of_another_model(document["evaluation_set_id"], keyfact_model)
+
     if not await claim_judge_pass_for_queue(
-        ObjectId(run_id), judge_model, request.calibrated_judges_only
+        ObjectId(run_id), judge_model, request.calibrated_judges_only, keyfact_model
     ):
         raise HTTPException(status_code=409, detail="A judge pass is already running for this run")
 
     background_tasks.add_task(
-        run_judge_pass, run_id, judge_model, request.force, request.calibrated_judges_only
+        run_judge_pass,
+        run_id,
+        judge_model,
+        request.force,
+        request.calibrated_judges_only,
+        keyfact_model,
     )
     log.info(
         "judge pass requested",
@@ -271,9 +283,42 @@ async def judge_run(
         judge_model=judge_model,
         force=request.force,
         calibrated_judges_only=request.calibrated_judges_only,
+        keyfact_model=keyfact_model,
     )
 
     return JudgesQueuedResponse(status="queued", run_id=run_id, judge_model=judge_model)
+
+
+async def _refuse_keyfacts_of_another_model(set_id: str, keyfact_model: str) -> None:
+    """409 before anything is written: one set's key facts come from one extractor."""
+    other_entries = await count_entries_with_other_keyfacts(set_id, keyfact_model)
+    if other_entries == 0:
+        return
+    set_doc = await get_evaluation_sets_collection().find_one(
+        {"_id": ObjectId(set_id)}, {"entries.keyfacts.model": 1}
+    )
+    if set_doc is None:
+        raise HTTPException(status_code=404, detail="Evaluation set not found")
+    stored_models = sorted(
+        {
+            entry["keyfacts"]["model"]
+            for entry in set_doc["entries"]
+            if entry.get("keyfacts") is not None and entry["keyfacts"]["model"] != keyfact_model
+        }
+    )
+    log.info(
+        "judge pass refused, key facts of another model",
+        set_id=set_id,
+        keyfact_model=keyfact_model,
+        other_entries=other_entries,
+    )
+    raise HTTPException(
+        status_code=409,
+        detail=(
+            f"{other_entries} entries of the evaluation set have key facts from "
+            f"{', '.join(stored_models)}; this pass would extract with {keyfact_model}"
+        ),
+    )
 
 
 def _supported_judge_model(judge_model: str) -> str:

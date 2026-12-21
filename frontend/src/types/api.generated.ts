@@ -1527,6 +1527,11 @@ export interface components {
              * @default false
              */
             calibrated_judges_only: boolean;
+            /**
+             * Keyfact Model
+             * @default openrouter:deepseek/deepseek-v4-pro-0813
+             */
+            keyfact_model: string;
         };
         /**
          * JudgeScoreSummary
@@ -1585,6 +1590,11 @@ export interface components {
              * @default false
              */
             calibrated_judges_only: boolean;
+            /**
+             * Keyfact Model
+             * @default openrouter:deepseek/deepseek-v4-pro-0813
+             */
+            keyfact_model: string;
         };
         /** KeepaliveResponse */
         KeepaliveResponse: {

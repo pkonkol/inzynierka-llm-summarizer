@@ -12,11 +12,12 @@ import argparse
 import asyncio
 import csv
 import json
+from collections import Counter
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from statistics import fmean
-from typing import Any, Literal
+from typing import Any
 
 import httpx
 import structlog
@@ -42,7 +43,6 @@ AGREEMENT_TOLERANCE = (
 )
 
 EntryKey = tuple[str, str]  # (evaluation set name, url): one source, shared by every run of the set
-KeyfactSource = Literal["stored", "new"]
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,12 @@ class EntryCompleteness:
     model: str
     stored: float  # the judge's completeness on the set's stored key facts
     new: float  # the same judge's completeness on key facts from the other extractor
+
+
+@dataclass(frozen=True)
+class Alignments:
+    completeness: list[EntryCompleteness]
+    skipped: Counter[str] = field(default_factory=Counter)  # reason -> summaries left out
 
 
 @dataclass(frozen=True)
@@ -99,7 +105,7 @@ class AnswerCache:
 
 
 def fetch_sources(client: httpx.Client, runs: list[RunWithEntries]) -> dict[EntryKey, Source]:
-    """Source text of every entry of the runs' sets, with the model that extracted the stored key facts."""
+    """Source text of every entry with stored key facts in the runs' sets, with the model that extracted them."""
     stored_keyfacts_model = {
         (run.run.evaluation_set_name, entry.url): entry.keyfacts.model
         for run in runs
@@ -107,8 +113,9 @@ def fetch_sources(client: httpx.Client, runs: list[RunWithEntries]) -> dict[Entr
         if entry.keyfacts is not None
     }
     sources: dict[EntryKey, Source] = {}
-    for run in {run.run.evaluation_set_id: run.run for run in runs}.values():
-        export = fetch_set_export(client, run.evaluation_set_id)
+    set_ids = {run.run.evaluation_set_id for run in runs}
+    for set_id in sorted(set_ids):
+        export = fetch_set_export(client, set_id)
         for entry in export.entries:
             key = (export.name, entry.url)
             if key in stored_keyfacts_model:
@@ -121,7 +128,7 @@ def fetch_sources(client: httpx.Client, runs: list[RunWithEntries]) -> dict[Entr
 # --- model calls ----------------------------------------------------------------------------------
 
 
-async def extract_missing_keyfacts(
+async def extract_new_keyfacts(
     sources: dict[EntryKey, Source], keyfact_model: JudgeModelRef, cache: AnswerCache
 ) -> dict[EntryKey, list[str]]:
     """Key facts of every source from keyfact_model; a source whose extraction is unusable is left out."""
@@ -149,30 +156,45 @@ async def align_summaries(
     runs: list[RunWithEntries],
     new_keyfacts: dict[EntryKey, list[str]],
     judge: JudgeModelRef,
+    keyfact_model: JudgeModelRef,
     cache: AnswerCache,
-) -> list[EntryCompleteness]:
+) -> Alignments:
     """Completeness on the stored and on the new key facts, for every summary the judge scored usably on both."""
-    results: list[EntryCompleteness] = []
+    alignments = Alignments(completeness=[])
     for run in runs:
         for entry in run.entries:
             key = (run.run.evaluation_set_name, entry.url)
             stored = _stored_judgement(entry, judge)
-            if stored is None or key not in new_keyfacts:
+            if stored is None:
+                alignments.skipped["summaries without a stored judgement"] += 1
+                continue
+            if key not in new_keyfacts:
+                alignments.skipped["summaries whose source got no new key facts"] += 1
                 continue
             stored_completeness, sentences = stored
-            cache_key = json.dumps(["alignment", judge.model_id(), run.run.id, entry.entry_id])
+            cache_key = json.dumps(
+                [
+                    "alignment",
+                    judge.model_id(),
+                    keyfact_model.model_id(),
+                    run.run.id,
+                    entry.entry_id,
+                ]
+            )
             cached = cache.get(cache_key)
             if cached is None:
                 log.info("aligning key facts", run_id=run.run.id, entry_id=entry.entry_id)
                 cached = await _new_completeness(new_keyfacts[key], sentences, judge)
                 cache.put(cache_key, cached)
-            if "completeness" in cached:
-                results.append(
-                    EntryCompleteness(
-                        key, run_model(run.run), stored_completeness, cached["completeness"]
-                    )
+            if "completeness" not in cached:
+                alignments.skipped["summaries with an unusable alignment"] += 1
+                continue
+            alignments.completeness.append(
+                EntryCompleteness(
+                    key, run_model(run.run), stored_completeness, cached["completeness"]
                 )
-    return results
+            )
+    return alignments
 
 
 def _stored_judgement(
@@ -237,7 +259,7 @@ def paired_differences(
     new_row = _row(f"new ({new_model})", pair_label, new_differences)
     change_row = _row("new - stored", pair_label, change)
     verdict = agreement_verdict(change_row, stored_row, new_row)
-    return [stored_row, new_row, ComparisonRow(**{**asdict(change_row), "verdict": verdict})]
+    return [stored_row, new_row, replace(change_row, verdict=verdict)]
 
 
 def _row(keyfacts: str, pair: str, differences: Sequence[float]) -> ComparisonRow:
@@ -263,10 +285,11 @@ def agreement_verdict(change: ComparisonRow, stored: ComparisonRow, new: Compari
     same_sign = (stored.difference > 0) == (new.difference > 0)
     if within_tolerance and same_sign:
         return "agree"
-    reasons = [
-        *([] if within_tolerance else [f"interval outside ±{AGREEMENT_TOLERANCE:.2f}"]),
-        *([] if same_sign else ["sign differs"]),
-    ]
+    reasons = []
+    if not within_tolerance:
+        reasons.append(f"interval outside ±{AGREEMENT_TOLERANCE:.2f}")
+    if not same_sign:
+        reasons.append("sign differs")
     return "disagree: " + ", ".join(reasons)
 
 
@@ -274,11 +297,11 @@ def agreement_verdict(change: ComparisonRow, stored: ComparisonRow, new: Compari
 
 
 def write_report(
-    data_dir: Path, rows: list[ComparisonRow], unusable: dict[str, int], cache_hits: int
+    data_dir: Path, rows: list[ComparisonRow], skipped: Counter[str], cache_hits: int
 ) -> list[Path]:
     markdown_path = data_dir / REPORT_MARKDOWN
     csv_path = data_dir / REPORT_CSV
-    markdown_path.write_text("\n".join(_report_markdown(rows, unusable, cache_hits)), "utf-8")
+    markdown_path.write_text("\n".join(_report_markdown(rows, skipped, cache_hits)), "utf-8")
     with csv_path.open("w", newline="", encoding="utf-8") as csv_file:
         writer = csv.DictWriter(
             csv_file, fieldnames=[field.name for field in fields(ComparisonRow)]
@@ -289,7 +312,7 @@ def write_report(
 
 
 def _report_markdown(
-    rows: list[ComparisonRow], unusable: dict[str, int], cache_hits: int
+    rows: list[ComparisonRow], skipped: Counter[str], cache_hits: int
 ) -> list[str]:
     lines = [
         "# Key facts from another extractor: completeness difference between two models",
@@ -311,7 +334,9 @@ def _report_markdown(
         )
     lines += [
         "",
-        "Left out: " + ", ".join(f"{count} {what}" for what, count in unusable.items()) + ".",
+        "Left out: "
+        + (", ".join(f"{count} {reason}" for reason, count in skipped.items()) or "nothing")
+        + ".",
         f"Answers taken from the cache: {cache_hits}.",
     ]
     return lines
@@ -330,18 +355,27 @@ async def compare(
 ) -> list[Path]:
     cache = AnswerCache(data_dir / CACHE_FILE)
     runs = fetch_runs(client, run_ids)
+    require_one_run_per_model_and_set(runs)
     sources = fetch_sources(client, runs)
-    new_keyfacts = await extract_missing_keyfacts(sources, keyfact_model, cache)
-    completeness = await align_summaries(runs, new_keyfacts, judge, cache)
+    new_keyfacts = await extract_new_keyfacts(sources, keyfact_model, cache)
+    alignments = await align_summaries(runs, new_keyfacts, judge, keyfact_model, cache)
     stored_model = _single_stored_model(sources)
-    rows = paired_differences(completeness, pair, stored_model, keyfact_model.model_id())
-    unusable = {
-        "sources with unusable key facts": len(sources) - len(new_keyfacts),
-        "summaries without a usable alignment": sum(len(run.entries) for run in runs)
-        - len(completeness),
-    }
+    rows = paired_differences(alignments.completeness, pair, stored_model, keyfact_model.model_id())
+    skipped = Counter({"sources with unusable new key facts": len(sources) - len(new_keyfacts)})
+    skipped.update(alignments.skipped)
     log.info("cache", hits=cache.hits)
-    return write_report(data_dir, rows, unusable, cache.hits)
+    return write_report(data_dir, rows, skipped, cache.hits)
+
+
+def require_one_run_per_model_and_set(runs: list[RunWithEntries]) -> None:
+    """Two runs of one model on one set (e.g. two strategies) would overwrite each other's sources in the pairing."""
+    runs_by_cell: dict[tuple[str, str], list[str]] = {}
+    for run in runs:
+        cell = (run_model(run.run), run.run.evaluation_set_name)
+        runs_by_cell.setdefault(cell, []).append(run.run.id)
+    repeated = {cell: run_ids for cell, run_ids in runs_by_cell.items() if len(run_ids) > 1}
+    if repeated:
+        raise ValueError(f"more than one run per model and set: {repeated}")
 
 
 def _single_stored_model(sources: dict[EntryKey, Source]) -> str:

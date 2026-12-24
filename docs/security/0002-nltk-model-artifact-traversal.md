@@ -1,6 +1,6 @@
 # CVE-2026-81726 — path traversal w model-artifact API NLTK
 
-**Status:** ryzyko zaakceptowane do 2026-12-05 (`.trivyignore.yaml`)
+**Status:** zamknięte — `nltk` 3.10.4 w `backend/uv.lock` jest poza zakresem podatnych wersji (OSV: ostatnia podatna 3.10.3)
 **Klasa:** CWE-22 — Improper Limitation of a Pathname to a Restricted Directory
 **Znalezione:** 5 września 2026, przez `just scan-deps` (trivy) w CI
 
@@ -69,6 +69,8 @@ frontendu do `nltk.download`.
   Po tej dacie trivy zgłosi je ponownie i wpis trzeba będzie rozstrzygnąć od nowa.
 - `just scan-deps` czyta ten plik przez `--ignorefile`, więc lokalne uruchomienie i CI widzą
   identyczny zestaw wyjątków.
+- `nltk` podbite do 3.10.4, które według OSV jest poza zakresem CVE-2026-81726; wpis
+  w `.trivyignore.yaml` usunięty.
 
 ## 5. Warunki unieważnienia tej analizy
 

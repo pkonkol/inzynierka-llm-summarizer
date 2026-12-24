@@ -161,6 +161,7 @@ textarea {
 }
 
 fieldset#preset-options {
+  min-inline-size: 0;
   flex-wrap: nowrap;
   overflow-x: auto;
   padding: 4px 8px;

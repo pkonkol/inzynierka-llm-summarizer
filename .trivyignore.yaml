@@ -1,3 +1,12 @@
 # Findings accepted on purpose, each with a date after which trivy reports it again. Anything
 # without a reason and an expiry belongs in the lockfile as an upgrade, not here.
-vulnerabilities: []
+vulnerabilities:
+  # orjson through 3.13.0, the latest release; no fixed release exists yet. It is installed only as a
+  # dependency of langsmith (via langchain-core), whose client calls it to send traces. This app never
+  # imports orjson and does not enable LangSmith tracing, so no request data reaches it.
+  - id: CVE-2026-120506 # out-of-bounds write in dumps()
+    expired_at: 2027-01-31
+  - id: CVE-2026-111182 # colliding keys poison the key cache in loads()
+    expired_at: 2027-01-31
+  - id: CVE-2026-111186 # heap buffer overflow in dumps()
+    expired_at: 2027-01-31

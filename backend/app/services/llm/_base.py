@@ -78,10 +78,16 @@ def validate_model(model_provider: str, model_name: str) -> None:
         raise ValueError(f"Unsupported model name: {model_name} for provider {model_provider}")
 
 
+_LANGUAGE_NAMES = {"en": "English", "pl": "Polish"}
+
+
 def build_language_instruction(language: str) -> str:
     if language == "auto":
-        return "Write the entire output in the same language as the source content."
-    return f"Write the entire output in language code: {language}."
+        return (
+            "Write the entire output in the language of the source text, whatever language these "
+            "instructions and any related sources are in."
+        )
+    return f"Write the entire output in {_LANGUAGE_NAMES[language]}."
 
 
 def validate_processing_strategy(strategy: str) -> None:
@@ -162,8 +168,8 @@ _STANCE_GUIDANCE: dict[NarrativeStance, str] = {
         'the document (e.g. "The article reports that...").'
     ),
     "about_document": (
-        "Write about the document, describing what it covers rather than restating its "
-        'content directly (e.g. "This article discusses..." / "This paper presents...").'
+        "Write about the document, describing what it covers rather than restating its content "
+        "directly: the document is the subject of the sentences."
     ),
 }
 

@@ -8,9 +8,12 @@ _SYSTEM_MESSAGE = (
     "Return only valid JSON matching the requested schema.",
 )
 
-# Repeats {detail_guidance} right before the answer: structured output (tool calling / json_mode)
-# has no assistant turn to prefill, so repetition is what reinforces length and format.
-_REMINDER_MESSAGE = ("human", "Reminder — follow these requirements precisely: {detail_guidance}")
+# Repeats the requirements right before the answer: structured output (tool calling / json_mode)
+# has no assistant turn to prefill, so repetition is what reinforces length, format and language.
+_REMINDER_MESSAGE = (
+    "human",
+    "Reminder — follow these requirements precisely: {detail_guidance}\n{language_instruction}",
+)
 
 EXTRACT_FROM_CONTENT = ChatPromptTemplate.from_messages(
     [
@@ -83,5 +86,6 @@ ASSESSMENT_FROM_SOURCES = ChatPromptTemplate.from_messages(
             "\n\nContent:\n{text}\n\n"
             "Related sources:\n{related_sources}",
         ),
+        ("human", "Reminder — {language_instruction}"),
     ]
 )

@@ -207,16 +207,47 @@ BULLETS_FORMAT_GUIDANCE = (
 )
 
 
+_MIN_POINTS = 3
+
+
+def build_points_guidance(length: ResolvedLength) -> str:
+    point_count = max(_MIN_POINTS, length.target_sentences)
+    return (
+        f"Return the summary as {point_count} points: one concise, specific fact per array item, "
+        f"plain text without markdown. Write approximately {length.target_words} words in total. "
+        "Do not repeat the same idea."
+    )
+
+
 class SummaryOutput(BaseModel):
-    """The final answer of every strategy. A bullet list is markdown inside `summary`."""
+    """The final answer as one text."""
 
     summary: str = Field(min_length=1)
 
 
+class SummaryPointsOutput(BaseModel):
+    """The final answer as points. Models asked for a markdown list often return one paragraph instead."""
+
+    points: list[str] = Field(min_length=1)
+
+
 class BulletsResponse(BaseModel):
-    """Only the extraction stage of extract_then_synthesize answers with a list."""
+    """The extraction stage of extract_then_synthesize: notes for the second call, never shown as the summary."""
 
     key_takeaways: list[str]
+
+
+def answer_model(spec: SummarySpec) -> type[SummaryOutput] | type[SummaryPointsOutput]:
+    """A context section is a heading with prose under the list, which an array of points cannot hold."""
+    if spec.output_format == "bullets" and spec.context_section is None:
+        return SummaryPointsOutput
+    return SummaryOutput
+
+
+def summary_markdown(answer: SummaryOutput | SummaryPointsOutput) -> str:
+    if isinstance(answer, SummaryPointsOutput):
+        return "\n".join(f"- {point}" for point in answer.points)
+    return answer.summary
 
 
 def build_detail_guidance(spec: SummarySpec, length: ResolvedLength) -> str:
@@ -228,9 +259,12 @@ def build_detail_guidance(spec: SummarySpec, length: ResolvedLength) -> str:
         _STANCE_GUIDANCE[spec.narrative_stance],
         _FUNCTION_GUIDANCE[spec.summary_function],
     ]
-    if spec.output_format == "bullets":
-        parts.append(BULLETS_FORMAT_GUIDANCE)
-    parts.append(build_length_guidance(length))
+    if answer_model(spec) is SummaryPointsOutput:
+        parts.append(build_points_guidance(length))
+    else:
+        if spec.output_format == "bullets":
+            parts.append(BULLETS_FORMAT_GUIDANCE)
+        parts.append(build_length_guidance(length))
     if spec.extra_instructions:
         parts.append(f"Additional instructions from the user: {spec.extra_instructions}")
     return "\n".join(parts)

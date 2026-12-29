@@ -13,12 +13,13 @@ from ._base import (
     TAKEAWAY_DETAIL_GUIDANCE,
     BulletsResponse,
     StructuredOutput,
-    SummaryOutput,
+    answer_model,
     build_detail_guidance,
     build_language_instruction,
     build_structured_llm,
     parse_structured_output,
     prompt_texts,
+    summary_markdown,
 )
 from ._prompts import EXTRACT_FROM_CONTENT, SYNTHESIZE_FROM_TAKEAWAYS
 
@@ -41,7 +42,9 @@ async def _extract_takeaways(request: LlmSummaryRequest, text: str) -> Structure
 async def _synthesize(
     request: LlmSummaryRequest, key_takeaways: list[str]
 ) -> tuple[*StructuredOutput, dict[str, str]]:
-    llm = build_structured_llm(SummaryOutput, request.model_provider, request.model_name)
+    llm = build_structured_llm(
+        answer_model(request.spec), request.model_provider, request.model_name
+    )
     invoke_params = {
         "language_instruction": build_language_instruction(request.language),
         "takeaways": "\n".join(f"- {item}" for item in key_takeaways),
@@ -67,7 +70,7 @@ async def run(request: LlmSummaryRequest) -> LlmSummaryResult:
     )
 
     return LlmSummaryResult(
-        summary=parsed.summary,
+        summary=summary_markdown(parsed),
         source_url=request.source_url,
         usage=takeaways_usage + usage,
         raw_metadata={"takeaways": takeaways_metadata, "synthesis": raw_metadata},

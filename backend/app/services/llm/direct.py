@@ -6,7 +6,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from ...schemas.summary import LlmSummaryRequest, LlmSummaryResult
 from ...schemas.summary_spec import ContextSection
 from ._base import (
-    SummaryOutput,
+    answer_model,
     build_detail_guidance,
     build_language_instruction,
     build_structured_llm,
@@ -14,6 +14,7 @@ from ._base import (
     parse_structured_output,
     prompt_texts,
     related_source_blocks,
+    summary_markdown,
 )
 from ._prompts import ASSESSMENT_FOCUS, DIRECT_WITH_RELATED_SOURCES, EXTRACT_FROM_CONTENT
 
@@ -67,7 +68,9 @@ def prompt_with_params(request: LlmSummaryRequest) -> tuple[ChatPromptTemplate, 
 
 
 async def run(request: LlmSummaryRequest) -> LlmSummaryResult:
-    llm = build_structured_llm(SummaryOutput, request.model_provider, request.model_name)
+    llm = build_structured_llm(
+        answer_model(request.spec), request.model_provider, request.model_name
+    )
     prompt, invoke_params = prompt_with_params(request)
     chain = prompt | llm
 
@@ -75,7 +78,7 @@ async def run(request: LlmSummaryRequest) -> LlmSummaryResult:
     parsed, raw_str, usage, raw_metadata = parse_structured_output(raw, "direct", "summary")
 
     return LlmSummaryResult(
-        summary=parsed.summary,
+        summary=summary_markdown(parsed),
         source_url=request.source_url,
         usage=usage,
         raw_metadata=raw_metadata,

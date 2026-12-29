@@ -14,10 +14,12 @@ from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, SecretStr
 
 from app.core.config import settings
-from app.schemas.summary_spec import ResolvedLength, SummarySpec
+from app.schemas.summary_spec import ContextSection, ResolvedLength, SummarySpec
 from app.services.llm import _base
 from app.services.llm._base import (
     BULLETS_FORMAT_GUIDANCE,
+    SummaryOutput,
+    answer_model,
     build_detail_guidance,
     build_language_instruction,
     build_llm,
@@ -103,12 +105,25 @@ def test_detail_guidance_repeats_the_length_target_and_extra_instructions() -> N
     assert "Mention the CEO by name." in guidance
 
 
-def test_detail_guidance_asks_for_a_markdown_list_only_for_bullets_output() -> None:
+def test_detail_guidance_asks_for_points_only_for_bullets_output() -> None:
     prose_guidance = build_detail_guidance(SummarySpec(output_format="prose"), _LENGTH)
     bullets_guidance = build_detail_guidance(SummarySpec(output_format="bullets"), _LENGTH)
-    assert BULLETS_FORMAT_GUIDANCE not in prose_guidance
-    assert BULLETS_FORMAT_GUIDANCE in bullets_guidance
-    assert "key_takeaways" not in bullets_guidance  # the final answer is a summary, not a JSON list
+    assert "per array item" not in prose_guidance
+    assert "3 points" in bullets_guidance
+    assert "50 words" in bullets_guidance
+    assert "sentence(s)" not in bullets_guidance  # one paragraph of N sentences would satisfy it
+    assert BULLETS_FORMAT_GUIDANCE not in bullets_guidance
+
+
+def test_bullets_with_a_context_section_stay_one_markdown_text() -> None:
+    spec = SummarySpec(output_format="bullets", context_section=ContextSection(stance="supplement"))
+    assert answer_model(spec) is SummaryOutput
+    assert BULLETS_FORMAT_GUIDANCE in build_detail_guidance(spec, _LENGTH)
+
+
+def test_a_one_sentence_target_still_asks_for_three_points() -> None:
+    length = ResolvedLength(target_words=20, target_sentences=1)
+    assert "3 points" in build_detail_guidance(SummarySpec(output_format="bullets"), length)
 
 
 @pytest.mark.parametrize("provider", ["gemini", "openrouter", "ollama"])

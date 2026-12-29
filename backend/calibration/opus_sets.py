@@ -18,7 +18,12 @@ from app.schemas.evaluation_set_api import EvaluationSetEntryImport, EvaluationS
 from app.schemas.summary import LlmSummaryRequest
 from app.schemas.summary_spec import MatchReferenceLength, SummarySpec, resolve_target_length
 from app.services.calibration_files import REPO_ROOT
-from app.services.llm._base import SummaryOutput
+from app.services.llm._base import (
+    SummaryOutput,
+    SummaryPointsOutput,
+    answer_model,
+    summary_markdown,
+)
 from app.services.llm.direct import prompt_with_params
 from app.services.llm.presets import SUMMARY_PRESETS
 from calibration.build_e3_subsets import (
@@ -152,7 +157,10 @@ def opus_prompt(request: LlmSummaryRequest) -> OpusPrompt:
 # claude -p call
 
 
-def claude_command(prompt: OpusPrompt) -> list[str]:
+AnswerModel = type[SummaryOutput] | type[SummaryPointsOutput]
+
+
+def claude_command(prompt: OpusPrompt, answer_structure: AnswerModel) -> list[str]:
     return [
         "claude",
         "-p",
@@ -171,12 +179,14 @@ def claude_command(prompt: OpusPrompt) -> list[str]:
         "--output-format",
         "json",
         "--json-schema",
-        json.dumps(SummaryOutput.model_json_schema()),
+        json.dumps(answer_structure.model_json_schema()),
         prompt.user,
     ]
 
 
-def parse_claude_output(stdout: str, duration_ms: int) -> ClaudeAnswer:
+def parse_claude_output(
+    stdout: str, duration_ms: int, answer_structure: AnswerModel
+) -> ClaudeAnswer:
     result = json.loads(stdout)
     if result["is_error"]:
         raise ValueError(f"claude reported an error: {stdout[:500]}")
@@ -187,18 +197,18 @@ def parse_claude_output(stdout: str, duration_ms: int) -> ClaudeAnswer:
         raise ValueError(f"{GENERATOR_MODEL} did not answer, models that did: {answering_models}")
     usage = {field: int(result["usage"][field]) for field in USAGE_FIELDS}
     return ClaudeAnswer(
-        summary=result["structured_output"]["summary"],
+        summary=summary_markdown(answer_structure.model_validate(result["structured_output"])),
         model=GENERATOR_MODEL,
         usage=usage,
         duration_ms=duration_ms,
     )
 
 
-def summarize_with_claude(prompt: OpusPrompt) -> ClaudeAnswer:
+def summarize_with_claude(prompt: OpusPrompt, answer_structure: AnswerModel) -> ClaudeAnswer:
     started = time.monotonic()
     with tempfile.TemporaryDirectory() as empty_dir:
         completed = subprocess.run(
-            claude_command(prompt),
+            claude_command(prompt, answer_structure),
             capture_output=True,
             text=True,
             cwd=empty_dir,  # the working directory's environment details would enter the context
@@ -209,7 +219,7 @@ def summarize_with_claude(prompt: OpusPrompt) -> ClaudeAnswer:
             f"claude exited with {completed.returncode}: {completed.stderr.strip() or completed.stdout[:500]}"
         )
     duration_ms = round((time.monotonic() - started) * 1000)
-    return parse_claude_output(completed.stdout, duration_ms)
+    return parse_claude_output(completed.stdout, duration_ms, answer_structure)
 
 
 def installed_claude_version() -> str:
@@ -257,6 +267,7 @@ def _assert_same_prompts(records: list[OpusRecord], prompts: dict[str, OpusPromp
 
 def _generate_set(set_name: str, spec_name: str, per_set: int, claude_version: str) -> int:
     prompts = set_prompts(set_name, spec_name)
+    answer_structure = answer_model(spec_for(spec_name))
     path = raw_file(RAW_DIR, set_name, spec_name)
     records = read_records(path)
     _assert_same_prompts(records, prompts)
@@ -269,7 +280,7 @@ def _generate_set(set_name: str, spec_name: str, per_set: int, claude_version: s
     )
 
     for url in todo:
-        answer = summarize_with_claude(prompts[url])
+        answer = summarize_with_claude(prompts[url], answer_structure)
         records.append(OpusRecord.from_answer(url, spec_name, prompts[url], answer, claude_version))
         write_records(path, records)
         log.info(

@@ -83,8 +83,7 @@ def _fact_checks_since(since: datetime) -> dict:
 async def enforce_public_web_search_limit() -> None:
     """One budget for every visitor together, since a per-IP limit does not stop a pool of addresses.
     Each staged summary and each fact check spends one search, counted from the jobs themselves by
-    when it was asked for; like the per-IP limit, parallel requests can overshoot by a few. Searches of logged-in visitors
-    count too, although the budget never stops them."""
+    when it was asked for; like the per-IP limit, parallel requests can overshoot by a few."""
     now = datetime.now(UTC)
     since = now - _WEB_SEARCH_WINDOW
     jobs_collection = get_jobs_collection()

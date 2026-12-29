@@ -298,7 +298,7 @@ test-quick *args: e2e-preflight e2e-reset-db
 test-long *args: e2e-preflight e2e-reset-db
     E2E_TARGET=local E2E_LLM=env npx playwright test "$@"
 
-# E2E: @smoke against production; one real public summary (1 of the 30/h public limit), admin read-only
+# E2E: @smoke against production; one real public summary (1 of the hourly public limit), admin read-only
 [group('e2e')]
 [working-directory('e2e')]
 [positional-arguments]

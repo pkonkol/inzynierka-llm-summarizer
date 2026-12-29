@@ -73,7 +73,8 @@ def require_admin(
 
 
 def is_logged_in(creds: HTTPAuthorizationCredentials | None = Security(_bearer)) -> bool:
-    """For public endpoints, where a bad token means an ordinary visitor and never an error."""
+    """For public endpoints, where a bad token means an ordinary visitor and never an error.
+    With auth off nobody counts as logged in, so the public limits apply to everyone."""
     if not settings.auth_enabled or not creds:
         return False
     try:

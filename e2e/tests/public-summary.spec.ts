@@ -10,7 +10,7 @@ async function summarizeOnPublicPage(page: Page, source: string): Promise<void> 
   );
   await page.getByRole("button", { name: "Podsumuj" }).click();
   const createdStatus = (await created).status();
-  expect(createdStatus, "public summarize refused (429 = the 30/h public limit is spent)").toBe(
+  expect(createdStatus, "public summarize refused (429 = the hourly public limit is spent)").toBe(
     200,
   );
 

@@ -2,7 +2,7 @@
 
 import html
 import re
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 import structlog
 from langchain_core.language_models import BaseChatModel
@@ -219,25 +219,28 @@ def build_points_guidance(length: ResolvedLength) -> str:
     )
 
 
-class SummaryOutput(BaseModel):
-    """The final answer as one text."""
+# No docstrings on the three classes below: pydantic would send them to the model as the schema description.
 
+
+# The final answer as one text.
+class SummaryOutput(BaseModel):
     summary: str = Field(min_length=1)
 
 
+# The final answer as points. Models asked for a markdown list often return one paragraph instead.
 class SummaryPointsOutput(BaseModel):
-    """The final answer as points. Models asked for a markdown list often return one paragraph instead."""
-
-    points: list[str] = Field(min_length=1)
+    points: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
 
 
+# The extraction stage of extract_then_synthesize: notes for the second call, never shown as the summary.
 class BulletsResponse(BaseModel):
-    """The extraction stage of extract_then_synthesize: notes for the second call, never shown as the summary."""
-
     key_takeaways: list[str]
 
 
-def answer_model(spec: SummarySpec) -> type[SummaryOutput] | type[SummaryPointsOutput]:
+AnswerModel = type[SummaryOutput] | type[SummaryPointsOutput]
+
+
+def answer_model(spec: SummarySpec) -> AnswerModel:
     """A context section is a heading with prose under the list, which an array of points cannot hold."""
     if spec.output_format == "bullets" and spec.context_section is None:
         return SummaryPointsOutput
@@ -250,6 +253,16 @@ def summary_markdown(answer: SummaryOutput | SummaryPointsOutput) -> str:
     return answer.summary
 
 
+def _shape_guidance(spec: SummarySpec, length: ResolvedLength) -> str:
+    if answer_model(spec) is SummaryPointsOutput:
+        return build_points_guidance(length)
+    if (
+        spec.output_format == "bullets"
+    ):  # with a context section: the list is markdown inside the text
+        return f"{BULLETS_FORMAT_GUIDANCE}\n{build_length_guidance(length)}"
+    return build_length_guidance(length)
+
+
 def build_detail_guidance(spec: SummarySpec, length: ResolvedLength) -> str:
     """The single string interpolated into every prompt's {detail_guidance} slot, and again
     verbatim into the closing reminder message — see _prompts.py's _REMINDER_MESSAGE.
@@ -259,12 +272,7 @@ def build_detail_guidance(spec: SummarySpec, length: ResolvedLength) -> str:
         _STANCE_GUIDANCE[spec.narrative_stance],
         _FUNCTION_GUIDANCE[spec.summary_function],
     ]
-    if answer_model(spec) is SummaryPointsOutput:
-        parts.append(build_points_guidance(length))
-    else:
-        if spec.output_format == "bullets":
-            parts.append(BULLETS_FORMAT_GUIDANCE)
-        parts.append(build_length_guidance(length))
+    parts.append(_shape_guidance(spec, length))
     if spec.extra_instructions:
         parts.append(f"Additional instructions from the user: {spec.extra_instructions}")
     return "\n".join(parts)

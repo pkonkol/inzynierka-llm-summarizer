@@ -51,7 +51,8 @@ CI runs the same recipes on every push ([checks.yml](.github/workflows/checks.ym
 ## Deploy
 
 A push to `master` runs [deploy.yaml](.github/workflows/deploy.yaml): checks, backend image to
-Cloud Run (image scan, smoke test, rollback on failure), frontend to Firebase Hosting.
+Cloud Run (image scan, smoke test, rollback on failure), frontend to Firebase Hosting. A secret new in `secrets.tf` first needs a version
+in Secret Manager and a local `just tf apply`: CI may read secrets but not grant access to them.
 
 ## Decisions
 

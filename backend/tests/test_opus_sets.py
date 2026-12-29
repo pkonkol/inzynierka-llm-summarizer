@@ -113,7 +113,7 @@ def claude_calls(monkeypatch: pytest.MonkeyPatch) -> list[OpusPrompt]:
     """Replaces the claude call with a fake answer; returns the prompts it received."""
     prompts: list[OpusPrompt] = []
 
-    def fake_summarize(prompt: OpusPrompt, _answer_structure: type) -> ClaudeAnswer:
+    def fake_summarize(prompt: OpusPrompt) -> ClaudeAnswer:
         prompts.append(prompt)
         return _fake_answer(prompt)
 
@@ -267,16 +267,20 @@ def test_opus_prompt_system_message_has_the_language_instruction() -> None:
 
 
 def test_claude_command_runs_claude_print_mode_with_the_prompt_last() -> None:
-    prompt = OpusPrompt(system="the system text", user="the user text")
+    prompt = OpusPrompt(
+        system="the system text", user="the user text", answer_structure=SummaryOutput
+    )
 
-    command = claude_command(prompt, SummaryOutput)
+    command = claude_command(prompt)
 
     assert command[:2] == ["claude", "-p"]
     assert command[-1] == "the user text"
 
 
 def test_claude_command_passes_the_system_prompt_and_isolation_flags() -> None:
-    command = claude_command(OpusPrompt(system="the system text", user="u"), SummaryOutput)
+    command = claude_command(
+        OpusPrompt(system="the system text", user="u", answer_structure=SummaryOutput)
+    )
 
     def value_after(flag: str) -> str:
         return command[command.index(flag) + 1]
@@ -292,7 +296,7 @@ def test_claude_command_passes_the_system_prompt_and_isolation_flags() -> None:
 
 
 def test_claude_command_asks_for_the_summary_output_schema() -> None:
-    command = claude_command(OpusPrompt(system="s", user="u"), SummaryOutput)
+    command = claude_command(OpusPrompt(system="s", user="u", answer_structure=SummaryOutput))
 
     schema = command[command.index("--json-schema") + 1]
 
@@ -301,7 +305,7 @@ def test_claude_command_asks_for_the_summary_output_schema() -> None:
 
 def test_key_points_are_asked_for_and_read_as_an_array() -> None:
     structure = answer_model(spec_for("key_points"))
-    command = claude_command(OpusPrompt(system="s", user="u"), structure)
+    command = claude_command(OpusPrompt(system="s", user="u", answer_structure=structure))
     stdout = _claude_stdout(structured_output={"points": ["First fact.", "Second fact."]})
 
     schema = json.loads(command[command.index("--json-schema") + 1])
@@ -379,7 +383,7 @@ def test_summarize_with_claude_raises_with_stderr_on_a_failing_process(
     monkeypatch.setattr(opus_sets.subprocess, "run", failing_run)
 
     with pytest.raises(RuntimeError, match="usage limit reached"):
-        summarize_with_claude(OpusPrompt(system="s", user="u"), SummaryOutput)
+        summarize_with_claude(OpusPrompt(system="s", user="u", answer_structure=SummaryOutput))
 
     assert calls[0]["timeout"]
 
@@ -409,7 +413,7 @@ def test_read_records_of_a_missing_file_is_empty(tmp_path: Path) -> None:
 
 
 def test_record_from_answer_carries_prompt_answer_and_metadata() -> None:
-    prompt = OpusPrompt(system="the system", user="the user")
+    prompt = OpusPrompt(system="the system", user="the user", answer_structure=SummaryOutput)
     answer = ClaudeAnswer(
         summary="Sum", model="claude-opus-5-5", usage={"output_tokens": 3}, duration_ms=77
     )
@@ -515,7 +519,7 @@ def test_generate_stops_on_a_failing_call_and_keeps_earlier_records(
     _only_sets(monkeypatch, "cnn_dailymail")
     calls: list[OpusPrompt] = []
 
-    def fails_on_third(prompt: OpusPrompt, _answer_structure: type) -> ClaudeAnswer:
+    def fails_on_third(prompt: OpusPrompt) -> ClaudeAnswer:
         calls.append(prompt)
         if len(calls) == 3:
             raise RuntimeError("claude failed")
@@ -537,7 +541,7 @@ def test_generate_writes_the_raw_file_after_every_summary(
     _only_sets(monkeypatch, "psc")
     saved_before_each_call: list[int] = []
 
-    def watching(prompt: OpusPrompt, _answer_structure: type) -> ClaudeAnswer:
+    def watching(prompt: OpusPrompt) -> ClaudeAnswer:
         saved_before_each_call.append(len(read_records(raw_file(raw_dir, "psc", "e3"))))
         return _fake_answer(prompt)
 

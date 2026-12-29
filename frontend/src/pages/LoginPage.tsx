@@ -8,7 +8,7 @@ import { FieldLabel, Input } from "../components/ui/Field";
 import { Panel } from "../components/ui/Panel";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useIsLoggedIn } from "../hooks/useIsLoggedIn";
-import { navigateTo, redirectTo, returnPathAfterLogin } from "../utils/routing";
+import { redirectTo, returnPathAfterLogin } from "../utils/routing";
 
 export function LoginPage() {
   useDocumentTitle("Logowanie");
@@ -16,7 +16,7 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const isLoggedIn = useIsLoggedIn();
-  // Read once: logging in changes the address before the effect below runs.
+  // Read once: the redirect changes the address, and StrictMode runs the effect twice.
   const [returnPath] = useState(returnPathAfterLogin);
 
   useEffect(() => {
@@ -31,7 +31,6 @@ export function LoginPage() {
     try {
       const { token } = await login(password);
       setToken(token);
-      navigateTo(returnPath);
     } catch (loginError) {
       setError(`Nie udało się zalogować: ${errorText(loginError)}`);
       setIsLoading(false);

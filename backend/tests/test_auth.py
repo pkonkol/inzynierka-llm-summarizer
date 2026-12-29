@@ -31,8 +31,7 @@ ROLES = ["admin", "reviewer"]
 
 def _set_reviewers(monkeypatch: pytest.MonkeyPatch, passwords: dict[str, str]) -> None:
     secrets = {name: SecretStr(password) for name, password in passwords.items()}
-    # pydantic refuses setattr for an undeclared field; the default test below pins the declaration
-    monkeypatch.setitem(settings.__dict__, "reviewer_secrets", secrets)
+    monkeypatch.setattr(settings, "reviewer_secrets", secrets)
 
 
 @pytest.fixture(autouse=True)
@@ -49,10 +48,10 @@ def client() -> TestClient:
     return TestClient(app, raise_server_exceptions=False)
 
 
-def _guarded_client(dependency_name: str) -> TestClient:
+def _guarded_client(dependency: Callable[..., object]) -> TestClient:
     guarded_app = FastAPI()
 
-    @guarded_app.get("/guarded", dependencies=[Depends(getattr(auth, dependency_name))])
+    @guarded_app.get("/guarded", dependencies=[Depends(dependency)])
     def guarded() -> None:
         return None
 
@@ -90,6 +89,10 @@ INVALID_TOKENS: list[tuple[str, Callable[[], str]]] = [
     ("unknown_role", lambda: _signed({"role": "superuser", "exp": _in_an_hour()})),
 ]
 INVALID_TOKEN_PARAMS = [pytest.param(make, id=name) for name, make in INVALID_TOKENS]
+DEPENDENCIES = [
+    pytest.param(auth.require_auth, id="require_auth"),
+    pytest.param(auth.require_admin, id="require_admin"),
+]
 
 
 # ---------------------------------------------------------------- settings and login
@@ -98,7 +101,6 @@ INVALID_TOKEN_PARAMS = [pytest.param(make, id=name) for name, make in INVALID_TO
 def test_reviewer_secrets_default_to_empty(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("REVIEWER_SECRETS", raising=False)
 
-    assert "reviewer_secrets" in Settings.model_fields
     assert Settings(_env_file=None).reviewer_secrets == {}
 
 
@@ -173,7 +175,7 @@ def test_create_token_signs_the_role_and_an_expiry_with_hs256(role: str) -> None
 
 @pytest.mark.parametrize("role", ROLES)
 def test_require_auth_lets_both_roles_through(role: str) -> None:
-    response = _guarded_client("require_auth").get(
+    response = _guarded_client(auth.require_auth).get(
         "/guarded", headers=_bearer(auth.create_token(role))
     )
 
@@ -181,7 +183,7 @@ def test_require_auth_lets_both_roles_through(role: str) -> None:
 
 
 def test_require_admin_lets_the_admin_through() -> None:
-    response = _guarded_client("require_admin").get(
+    response = _guarded_client(auth.require_admin).get(
         "/guarded", headers=_bearer(auth.create_token("admin"))
     )
 
@@ -189,7 +191,7 @@ def test_require_admin_lets_the_admin_through() -> None:
 
 
 def test_require_admin_refuses_the_reviewer_with_403() -> None:
-    response = _guarded_client("require_admin").get(
+    response = _guarded_client(auth.require_admin).get(
         "/guarded", headers=_bearer(auth.create_token("reviewer"))
     )
 
@@ -197,30 +199,30 @@ def test_require_admin_refuses_the_reviewer_with_403() -> None:
     assert response.json()["detail"] == REVIEWER_REFUSAL_DETAIL
 
 
-@pytest.mark.parametrize("dependency_name", ["require_auth", "require_admin"])
-def test_a_request_without_a_token_is_401(dependency_name: str) -> None:
-    response = _guarded_client(dependency_name).get("/guarded")
+@pytest.mark.parametrize("dependency", DEPENDENCIES)
+def test_a_request_without_a_token_is_401(dependency: Callable[..., object]) -> None:
+    response = _guarded_client(dependency).get("/guarded")
 
     assert response.status_code == 401
 
 
 @pytest.mark.parametrize("make_token", INVALID_TOKEN_PARAMS)
-@pytest.mark.parametrize("dependency_name", ["require_auth", "require_admin"])
+@pytest.mark.parametrize("dependency", DEPENDENCIES)
 def test_a_request_with_an_invalid_token_is_401(
-    dependency_name: str, make_token: Callable[[], str]
+    dependency: Callable[..., object], make_token: Callable[[], str]
 ) -> None:
-    response = _guarded_client(dependency_name).get("/guarded", headers=_bearer(make_token()))
+    response = _guarded_client(dependency).get("/guarded", headers=_bearer(make_token()))
 
     assert response.status_code == 401
 
 
-@pytest.mark.parametrize("dependency_name", ["require_auth", "require_admin"])
+@pytest.mark.parametrize("dependency", DEPENDENCIES)
 def test_with_auth_disabled_no_token_is_needed(
-    monkeypatch: pytest.MonkeyPatch, dependency_name: str
+    monkeypatch: pytest.MonkeyPatch, dependency: Callable[..., object]
 ) -> None:
     monkeypatch.setattr(settings, "auth_enabled", False)
 
-    response = _guarded_client(dependency_name).get("/guarded")
+    response = _guarded_client(dependency).get("/guarded")
 
     assert response.status_code == 200
 

@@ -42,14 +42,14 @@ Bump `version` in `manifest.json` for every release.
 
 ## Public rate limit for a test period
 
-Anonymous callers get `PUBLIC_RATE_LIMIT_REQUESTS` summaries per hour per IP (30, set in
+Anonymous callers get `PUBLIC_RATE_LIMIT_REQUESTS` summaries per hour per IP (set in
 `infra/terraform/main/cloudrun.tf`); every link summarized from the menu counts. For a demo,
 raise it and keep one instance warm:
 
 ```bash
 just demo-on      # 100 per hour; billed while on
 just demo-status
-just demo-off     # back to 30 and scale-to-zero
+just demo-off     # back to the Terraform value and scale-to-zero
 ```
 
 The next deploy also restores the Terraform values.

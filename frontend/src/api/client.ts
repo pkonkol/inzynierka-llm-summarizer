@@ -95,6 +95,8 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
       clearToken();
       throw new Error("Zaloguj się, aby wykonać tę akcję.");
     }
+    // A valid token lifts every limit, so a limited request means the server no longer accepts this one.
+    if (response.status === 429 && token) clearToken();
     const detail = readDetail(await response.text());
     throw new Error(detail || `Żądanie nie powiodło się (HTTP ${response.status})`);
   }

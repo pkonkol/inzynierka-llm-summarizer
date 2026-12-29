@@ -10,7 +10,8 @@ from pydantic import BaseModel, ValidationError
 
 from app.schemas.summary import LlmSummaryRequest
 from app.schemas.summary_spec import OutputFormat, ResolvedLength, SummarySpec
-from app.services.llm import _base, extract_then_synthesize
+from app.services.llm import extract_then_synthesize
+from app.services.llm._base import BulletsResponse, SummaryOutput, SummaryPointsOutput
 
 TAKEAWAYS = ["The council approved the tram line.", "Construction starts next spring."]
 POINTS = ["A new tram line was approved.", "Work begins in spring."]
@@ -42,10 +43,10 @@ class FakeModel:
         def answer(prompt: PromptValue) -> dict[str, Any]:
             self.requested.append(structure)
             self.prompts.append("\n".join(str(message.content) for message in prompt.to_messages()))
-            if structure is _base.BulletsResponse:
-                parsed: BaseModel = _base.BulletsResponse(key_takeaways=TAKEAWAYS)
-            elif structure is _base.SummaryOutput:
-                parsed = _base.SummaryOutput(summary=PROSE)
+            if structure is BulletsResponse:
+                parsed: BaseModel = BulletsResponse(key_takeaways=TAKEAWAYS)
+            elif structure is SummaryOutput:
+                parsed = SummaryOutput(summary=PROSE)
             else:
                 parsed = structure(points=POINTS)
             return {"parsed": parsed, "raw": AIMessage(content=parsed.model_dump_json())}
@@ -66,7 +67,7 @@ async def test_the_first_stage_asks_for_takeaways(
 ) -> None:
     await extract_then_synthesize.run(_request(output_format))
 
-    assert model.requested[0] is _base.BulletsResponse
+    assert model.requested[0] is BulletsResponse
 
 
 @pytest.mark.parametrize("output_format", FORMATS)
@@ -87,7 +88,7 @@ async def test_a_bullet_summary_asks_the_second_stage_for_points(model: FakeMode
         "BulletsResponse",
         "SummaryPointsOutput",
     ]
-    assert model.requested[1] is _base.SummaryPointsOutput
+    assert model.requested[1] is SummaryPointsOutput
 
 
 async def test_a_bullet_summary_is_a_markdown_list_of_the_points(model: FakeModel) -> None:
@@ -100,7 +101,7 @@ async def test_a_bullet_summary_is_a_markdown_list_of_the_points(model: FakeMode
 async def test_a_prose_summary_asks_the_second_stage_for_one_text(model: FakeModel) -> None:
     await extract_then_synthesize.run(_request("prose"))
 
-    assert model.requested[1] is _base.SummaryOutput
+    assert model.requested[1] is SummaryOutput
 
 
 async def test_a_prose_summary_is_returned_unchanged(model: FakeModel) -> None:
@@ -110,7 +111,5 @@ async def test_a_prose_summary_is_returned_unchanged(model: FakeModel) -> None:
 
 
 def test_summary_points_cannot_be_an_empty_list() -> None:
-    assert hasattr(_base, "SummaryPointsOutput")
-
     with pytest.raises(ValidationError):
-        _base.SummaryPointsOutput(points=[])
+        SummaryPointsOutput(points=[])

@@ -21,6 +21,7 @@ from .summarize import queue_summarization_job
 router = APIRouter(prefix="/api/v1/public", tags=["public"])
 log = structlog.get_logger(__name__)
 
+# Lifts the hourly limit and the daily search budget; the searches still count towards that budget.
 LoggedIn = Annotated[bool, Depends(is_logged_in)]
 
 

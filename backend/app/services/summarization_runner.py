@@ -24,7 +24,7 @@ from ..services.job_metrics import (
 )
 from ..services.llm import LlmOutputError, generate_summary
 from ..services.llm.title import generate_title
-from ..services.scraper import extract_text_from_url
+from ..services.scraper import PdfSourceError, extract_text_from_url
 
 log = structlog.get_logger(__name__)
 
@@ -219,7 +219,7 @@ async def _store_failed_job(
                 "duration_ms": duration_ms,
                 "error": str(exc),
                 "error_code": exc.code
-                if isinstance(exc, (SourceTooLongError, ContextExpansionError))
+                if isinstance(exc, (SourceTooLongError, PdfSourceError, ContextExpansionError))
                 else None,
                 "updated_at": finished_at,
             }

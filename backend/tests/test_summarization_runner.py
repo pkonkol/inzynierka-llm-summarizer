@@ -9,6 +9,7 @@ from app.schemas.context_expansion import ContextExpansionResult, RelatedSource
 from app.schemas.summary import LlmSummaryResult, UsageMetadata
 from app.services import fact_check_runner, summarization_runner
 from app.services.context_expansion import ContextExpansionError
+from app.services.scraper import PdfSourceError
 
 
 def _job(origin: str) -> dict:
@@ -65,6 +66,21 @@ async def test_an_admin_job_is_not_held_to_the_public_limit(
     failure = jobs_collection.update_one.call_args.args[1]["$set"]
     assert failure["error"] == "stop here"  # got past the length check, into the model call
     assert failure["error_code"] is None
+
+
+async def test_a_pdf_source_fails_with_the_code_and_the_message_for_the_reader(
+    jobs_collection: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs_collection.find_one.return_value = _job("public")
+    monkeypatch.setattr(
+        summarization_runner, "extract_text_from_url", AsyncMock(side_effect=PdfSourceError())
+    )
+
+    await summarization_runner.run_summarization_job("j")
+
+    failure = jobs_collection.update_one.call_args.args[1]["$set"]
+    assert failure["error_code"] == "source_is_pdf"
+    assert "PDF" in failure["error"]
 
 
 def _context_expansion_result() -> ContextExpansionResult:

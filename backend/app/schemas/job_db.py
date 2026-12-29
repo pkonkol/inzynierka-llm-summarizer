@@ -24,7 +24,7 @@ class JobMetrics(ApiModel):
     summary: SummaryStatisticalMetrics | None = None
 
 
-JobErrorCode = Literal["source_too_long", "context_expansion_failed"]
+JobErrorCode = Literal["source_too_long", "source_is_pdf", "context_expansion_failed"]
 
 
 class JobDocument(BaseModel):

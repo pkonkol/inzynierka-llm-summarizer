@@ -8,6 +8,7 @@ import trafilatura
 from trafilatura.settings import Document
 
 from ..core.executors import run_blocking
+from ..schemas.job_db import JobErrorCode
 
 log = structlog.get_logger(__name__)
 
@@ -19,6 +20,16 @@ _TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 
 class UnsafeUrlError(ValueError):
     """The URL is syntactically fine but points somewhere we refuse to fetch."""
+
+
+class PdfSourceError(ValueError):
+    code: JobErrorCode = "source_is_pdf"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Ten adres prowadzi do pliku PDF, a system czyta tylko strony HTML. "
+            "Skopiuj tekst z pliku i wklej go w pole źródła."
+        )
 
 
 def _assert_fetchable(url: str) -> None:
@@ -57,6 +68,11 @@ def _assert_fetchable(url: str) -> None:
             raise UnsafeUrlError(f"Host {host!r} resolves to non-public address {ip}")
 
 
+def _is_pdf(response: httpx.Response) -> bool:
+    media_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+    return media_type == "application/pdf" or response.content.startswith(b"%PDF-")
+
+
 def _fetch_html(url: str) -> str:
     """Fetch `url`, re-checking the destination at every redirect.
 
@@ -80,6 +96,8 @@ def _fetch_html(url: str) -> str:
                 continue
 
             response.raise_for_status()
+            if _is_pdf(response):
+                raise PdfSourceError
             if len(response.content) > _MAX_BYTES:
                 raise ValueError(f"Response exceeds {_MAX_BYTES} bytes")
             return response.text
@@ -99,6 +117,9 @@ async def extract_text_from_url(url: str) -> dict:
         downloaded = await run_blocking(_fetch_html, url)
     except UnsafeUrlError:
         log.warning("scraper url rejected", url=url)
+        raise
+    except PdfSourceError:
+        log.warning("scraper got a pdf", url=url)
         raise
     except Exception as exc:
         log.exception("scraper download failed", url=url)

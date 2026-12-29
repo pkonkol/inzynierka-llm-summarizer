@@ -30,6 +30,7 @@ async function activeTab() {
 
 function describeJobFailure(job) {
   if (job.error_code === "source_too_long") return "Artykuł jest za długi.";
+  if (job.error_code === "source_is_pdf") return job.error;
   return GENERATION_FAILED_MESSAGE;
 }
 

@@ -5,6 +5,7 @@ import type {
   AssessedSource,
   ContextExpansionResult,
   FactCheck,
+  JobStatusResponse,
   PublicSummarizeRequest,
   SummaryResponse,
 } from "../types/api.generated";
@@ -49,6 +50,20 @@ const FACT_CHECK_UNREACHABLE: FactCheckView = {
 };
 
 const GENERATION_FAILED_MESSAGE = "Nie udało się wygenerować podsumowania. Spróbuj ponownie.";
+
+function describeJobFailure(job: JobStatusResponse): string {
+  switch (job.error_code) {
+    case "source_too_long":
+      return `Artykuł jest za długi. Limit to ${MAX_PUBLIC_PASTED_CHARS.toLocaleString("pl-PL")} znaków.`;
+    case "source_is_pdf":
+      if (job.error === null) throw new Error("a failed job has no error");
+      return job.error;
+    case "context_expansion_failed":
+      return "Nie udało się pobrać kontekstu z sieci. Spróbuj ponownie albo bez tej opcji.";
+    default:
+      return GENERATION_FAILED_MESSAGE;
+  }
+}
 
 // Lives only in component state, so a reload starts clean: the page keeps nothing for the
 // visitor. The job itself is still stored by the backend for debugging.
@@ -102,12 +117,7 @@ export function usePublicSummary() {
       logger.warn("public summary job did not complete", { jobId, status: job.status });
       setState({
         phase: "error",
-        message:
-          job.error_code === "source_too_long"
-            ? `Artykuł jest za długi. Limit to ${MAX_PUBLIC_PASTED_CHARS.toLocaleString("pl-PL")} znaków.`
-            : job.error_code === "context_expansion_failed"
-              ? "Nie udało się pobrać kontekstu z sieci. Spróbuj ponownie albo bez tej opcji."
-              : GENERATION_FAILED_MESSAGE,
+        message: describeJobFailure(job),
       });
     } catch (error) {
       if (activeJobIdRef.current !== jobId) return;

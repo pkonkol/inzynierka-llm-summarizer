@@ -1472,7 +1472,7 @@ export interface components {
             /** Error */
             error: string | null;
             /** Error Code */
-            error_code: ("source_too_long" | "context_expansion_failed") | null;
+            error_code: ("source_too_long" | "source_is_pdf" | "context_expansion_failed") | null;
         };
         /**
          * JudgeCalibration

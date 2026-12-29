@@ -13,7 +13,8 @@ cp backend/.env.example backend/.env     # all other settings: app/core/config.p
 `backend/.env` is loaded by Pydantic Settings wherever the process starts.
 
 - Auth is off unless `AUTH_ENABLED=true`; when on, both `AUTH_SECRET` and `JWT_SECRET` must be set
-  or the app refuses to start.
+  or the app refuses to start. `AUTH_SECRET` is the admin password; `REVIEWER_SECRETS` is a JSON map
+  of name to password for people who may read the console and create summaries, nothing else.
 - `DEBUG=true` logs every pipeline step (prompts and model output included). `LOG_FORMAT=json` is
   what Cloud Run uses.
 - `SUPPORTED_MODELS` is one JSON line, minified from `infra/supported_models*.json`.
@@ -29,9 +30,9 @@ Swagger: http://127.0.0.1:8000/docs · health: http://127.0.0.1:8000/health
 
 | Prefix | What |
 |---|---|
-| `/api/v1/public` | rate-limited summarize for the public page |
-| `/api/v1/jobs` | summarize jobs for the console; writes need a token when auth is on |
-| `/api/v1/research` | evaluation sets and evaluation runs |
+| `/api/v1/public` | summarize for the public page; rate-limited unless the request carries a valid token |
+| `/api/v1/jobs` | summarize jobs for the console; with auth on, creating needs a token and deleting the admin one |
+| `/api/v1/research` | evaluation sets and evaluation runs; with auth on, writes need the admin token |
 | `/api/v1/meta` | models, languages, presets, version |
 | `/auth` | login status and token |
 

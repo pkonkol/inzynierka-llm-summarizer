@@ -42,14 +42,14 @@ Bump `version` in `manifest.json` for every release.
 
 ## Public rate limit for a test period
 
-Anonymous callers get `PUBLIC_RATE_LIMIT_REQUESTS` summaries per hour per IP (5, set in
+Anonymous callers get `PUBLIC_RATE_LIMIT_REQUESTS` summaries per hour per IP (30, set in
 `infra/terraform/main/cloudrun.tf`); every link summarized from the menu counts. For a demo,
 raise it and keep one instance warm:
 
 ```bash
-just demo-on rate_limit=100   # billed per hour while on
+just demo-on      # 100 per hour; billed while on
 just demo-status
-just demo-off                 # back to 5 and scale-to-zero
+just demo-off     # back to 30 and scale-to-zero
 ```
 
 The next deploy also restores the Terraform values.
@@ -60,6 +60,7 @@ The next deploy also restores the Terraform values.
    **Releases** repozytorium i rozpakuj go w miejscu, którego nie będziesz sprzątać
    (np. `Dokumenty/podsumowania`). Usunięcie folderu usuwa rozszerzenie.
 2. Otwórz `chrome://extensions` i włącz **Tryb dewelopera** (przełącznik w prawym górnym rogu).
+   Zostaw go włączony: po wyłączeniu Chrome może wyłączyć rozszerzenie.
 3. Kliknij **Załaduj rozpakowane** i wskaż rozpakowany folder. Chrome uprzedzi, że rozszerzenie
    może czytać dane na wszystkich stronach.
 4. Kliknij ikonę puzzla obok paska adresu i przypnij **Podsumowania**.

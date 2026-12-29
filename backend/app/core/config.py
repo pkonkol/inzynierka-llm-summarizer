@@ -131,7 +131,9 @@ class Settings(BaseSettings):
         "extract_then_synthesize": "Ekstrakcja i synteza — najpierw punkty, wynik wyprowadzony z punktów",
     }
     auth_enabled: bool = False
-    auth_secret: SecretStr = SecretStr("")
+    auth_secret: SecretStr = SecretStr("")  # the admin password
+    # Name -> password of everyone who may read the console and create summaries but change nothing else.
+    reviewer_secrets: dict[str, SecretStr] = {}
     jwt_secret: SecretStr = SecretStr("")
     jwt_expire_hours: int = 168
     public_summary_model: dict[str, str] = {
@@ -139,8 +141,8 @@ class Settings(BaseSettings):
         "model_name": "deepseek/deepseek-v4.1-flash-1017:nitro",
     }
     # Characters of source text a public job may carry, whether pasted or scraped from a URL.
-    public_max_input_chars: int = 30_000
-    public_rate_limit_requests: int = 5
+    public_max_input_chars: int = 120_000
+    public_rate_limit_requests: int = 30
     public_rate_limit_window_minutes: int = 60
     # Each staged expansion costs a paid Exa search and ~8k tokens, so the public page gets a fixed daily budget.
     public_context_expansion_daily_limit: int = 50
@@ -167,6 +169,18 @@ class Settings(BaseSettings):
     def _require_secrets_when_auth_enabled(self) -> Settings:
         if self.auth_enabled and not (self.auth_secret and self.jwt_secret):
             raise ValueError("AUTH_ENABLED=true requires both AUTH_SECRET and JWT_SECRET")
+        return self
+
+    @model_validator(mode="after")
+    def _require_distinct_passwords(self) -> Settings:
+        reviewer_passwords = [
+            secret.get_secret_value() for secret in self.reviewer_secrets.values()
+        ]
+        if "" in reviewer_passwords:
+            raise ValueError("REVIEWER_SECRETS must not contain an empty password")
+        passwords = [self.auth_secret.get_secret_value(), *reviewer_passwords]
+        if len(set(passwords)) != len(passwords):
+            raise ValueError("AUTH_SECRET and every password in REVIEWER_SECRETS must differ")
         return self
 
     @model_validator(mode="after")

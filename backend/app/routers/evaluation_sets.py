@@ -8,7 +8,7 @@ from bson import ObjectId
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pymongo import DESCENDING
 
-from ..core.auth import require_auth
+from ..core.auth import require_admin
 from ..core.config import settings
 from ..core.mongo import (
     find_evaluation_set_entry,
@@ -71,7 +71,7 @@ async def find_evaluation_set_or_404(set_id: str, projection: dict | None = None
 @router.post(
     "/evaluation-sets",
     response_model=EvaluationSetCreateResponse,
-    dependencies=[Depends(require_auth)],
+    dependencies=[Depends(require_admin)],
 )
 async def create_evaluation_set(
     payload: EvaluationSetImportRequest,
@@ -244,7 +244,7 @@ async def get_golden_metrics_pass(set_id: str) -> GoldenMetricsPassResponse:
 @router.post(
     "/evaluation-sets/{set_id}/golden-metrics",
     response_model=GoldenMetricsPassQueuedResponse,
-    dependencies=[Depends(require_auth)],
+    dependencies=[Depends(require_admin)],
 )
 async def queue_golden_metrics_pass(
     set_id: str,
@@ -266,7 +266,7 @@ async def queue_golden_metrics_pass(
 @router.delete(
     "/evaluation-sets/{set_id}",
     response_model=EvaluationSetDeletedResponse,
-    dependencies=[Depends(require_auth)],
+    dependencies=[Depends(require_admin)],
 )
 async def delete_evaluation_set(set_id: str) -> EvaluationSetDeletedResponse:
     sets = get_evaluation_sets_collection()

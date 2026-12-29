@@ -3,8 +3,8 @@ import type { JobStatus } from "../types/local";
 // Mirrors JobCreateRequest._MAX_PASTED_CHARS in backend/app/schemas/job_api.py.
 export const MAX_PASTED_CHARS = 500_000;
 
-// Mirrors _MAX_PUBLIC_CHARS in backend/app/routers/public_summarize.py.
-export const MAX_PUBLIC_PASTED_CHARS = 30_000;
+// Mirrors public_max_input_chars in backend/app/core/config.py.
+export const MAX_PUBLIC_PASTED_CHARS = 120_000;
 
 // Jobs whose source is pasted text carry this prefix on source_url instead of a real address.
 const MANUAL_SOURCE_PREFIX = "manual:";

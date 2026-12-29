@@ -4,11 +4,13 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 from structlog.testing import capture_logs
 
 from app.core import rate_limit
+from app.core.auth import create_token
 from app.core.config import settings
 from app.routers import public_summarize
 from app.routers.public_summarize import PublicSummarizeRequest
@@ -174,7 +176,7 @@ def test_the_public_endpoint_rejects_a_language_it_does_not_offer() -> None:
 
 def test_the_public_endpoint_caps_pasted_text_below_the_admin_limit() -> None:
     with pytest.raises(ValidationError):
-        PublicSummarizeRequest(input_text="x" * 30_001)
+        PublicSummarizeRequest(input_text="x" * (settings.public_max_input_chars + 1))
 
 
 async def test_a_legacy_web_context_toggle_does_not_turn_on_context_expansion(
@@ -189,7 +191,7 @@ async def test_a_legacy_web_context_toggle_does_not_turn_on_context_expansion(
     )
 
     await public_summarize.create_public_summarize_job(
-        payload, MagicMock(), _request("203.0.113.9")
+        payload, MagicMock(), _request("203.0.113.9"), logged_in=False
     )
 
     assert queue.await_args.kwargs["context_expansion_mode"] == "none"
@@ -245,7 +247,7 @@ async def test_the_queued_job_carries_the_check_facts_choice(
     )
 
     await public_summarize.create_public_summarize_job(
-        payload, MagicMock(), _request("203.0.113.9")
+        payload, MagicMock(), _request("203.0.113.9"), logged_in=False
     )
 
     assert queue.await_args.kwargs["check_facts_on_completion"] is check_facts
@@ -264,7 +266,7 @@ async def test_a_summary_with_check_facts_spends_the_fact_check_scope_and_the_bu
     )
 
     await public_summarize.create_public_summarize_job(
-        payload, MagicMock(), _request("203.0.113.9")
+        payload, MagicMock(), _request("203.0.113.9"), logged_in=False
     )
 
     scopes = [
@@ -290,7 +292,7 @@ async def test_a_summary_with_check_facts_over_the_budget_is_429_and_queues_noth
 
     with pytest.raises(HTTPException) as refused:
         await public_summarize.create_public_summarize_job(
-            payload, MagicMock(), _request("203.0.113.9")
+            payload, MagicMock(), _request("203.0.113.9"), logged_in=False
         )
 
     assert refused.value.status_code == 429
@@ -313,7 +315,7 @@ async def test_a_summary_with_check_facts_over_the_fact_check_ip_limit_queues_no
 
     with pytest.raises(HTTPException) as refused:
         await public_summarize.create_public_summarize_job(
-            payload, MagicMock(), _request("203.0.113.9")
+            payload, MagicMock(), _request("203.0.113.9"), logged_in=False
         )
 
     assert refused.value.status_code == 429
@@ -329,7 +331,9 @@ async def test_the_summarize_endpoint_spends_the_summarize_scope(
     payload = PublicSummarizeRequest.model_validate({"input_text": "An article to summarize."})
     request = _request("203.0.113.9")
 
-    await public_summarize.create_public_summarize_job(payload, MagicMock(), request)
+    await public_summarize.create_public_summarize_job(
+        payload, MagicMock(), request, logged_in=False
+    )
 
     ip_limit.assert_awaited_once()
     assert _scope_of(ip_limit) == "summarize"
@@ -342,7 +346,7 @@ async def test_the_budget_is_not_spent_by_a_plain_summary(monkeypatch: pytest.Mo
     payload = PublicSummarizeRequest.model_validate({"input_text": "An article to summarize."})
 
     await public_summarize.create_public_summarize_job(
-        payload, MagicMock(), _request("203.0.113.9")
+        payload, MagicMock(), _request("203.0.113.9"), logged_in=False
     )
 
     budget_check.assert_not_awaited()
@@ -443,8 +447,10 @@ def fact_check_endpoint(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return {"jobs": jobs, "budget_check": budget_check, "ip_limit": ip_limit, "runs": runs}
 
 
-async def _request_fact_check(job_id: str = "j") -> None:
-    await public_summarize.request_public_fact_check(job_id, _request("203.0.113.9"))
+async def _request_fact_check(job_id: str = "j", *, logged_in: bool = False) -> None:
+    await public_summarize.request_public_fact_check(
+        job_id, _request("203.0.113.9"), logged_in=logged_in
+    )
     for _ in range(3):
         await asyncio.sleep(0)
 
@@ -633,7 +639,7 @@ async def test_a_summary_with_check_facts_without_a_search_key_is_503_and_queues
 
     with pytest.raises(HTTPException) as refused:
         await public_summarize.create_public_summarize_job(
-            payload, MagicMock(), _request("203.0.113.9")
+            payload, MagicMock(), _request("203.0.113.9"), logged_in=False
         )
 
     assert refused.value.status_code == 503
@@ -651,7 +657,72 @@ async def test_a_plain_summary_does_not_need_the_search_keys(
     payload = PublicSummarizeRequest.model_validate({"input_text": "An article to summarize."})
 
     await public_summarize.create_public_summarize_job(
-        payload, MagicMock(), _request("203.0.113.9")
+        payload, MagicMock(), _request("203.0.113.9"), logged_in=False
     )
 
     queue.assert_awaited_once()
+
+
+async def test_a_logged_in_visitor_spends_no_limit_on_a_summary_with_check_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queue = _queued_with(monkeypatch)
+    ip_limit = AsyncMock()
+    budget_check = AsyncMock()
+    monkeypatch.setattr(public_summarize, "enforce_public_rate_limit", ip_limit)
+    monkeypatch.setattr(public_summarize, "enforce_public_web_search_limit", budget_check)
+    payload = PublicSummarizeRequest.model_validate(
+        {"input_text": "An article to summarize.", "check_facts": True}
+    )
+
+    await public_summarize.create_public_summarize_job(
+        payload, MagicMock(), _request("203.0.113.9"), logged_in=True
+    )
+
+    ip_limit.assert_not_awaited()
+    budget_check.assert_not_awaited()
+    queue.assert_awaited_once()
+
+
+async def test_a_logged_in_visitor_spends_no_limit_on_a_fact_check(
+    fact_check_endpoint: dict[str, Any],
+) -> None:
+    fact_check_endpoint["jobs"].jobs["j"] = _stored_job()
+
+    await _request_fact_check(logged_in=True)
+
+    fact_check_endpoint["ip_limit"].assert_not_awaited()
+    fact_check_endpoint["budget_check"].assert_not_awaited()
+    assert fact_check_endpoint["runs"] == ["j"]
+
+
+@pytest.mark.parametrize(
+    ("authorization", "limit_checks"),
+    [
+        pytest.param("Bearer not-a-token", 1, id="invalid_token_is_an_ordinary_visitor"),
+        pytest.param(None, 1, id="no_token"),
+        pytest.param("reviewer", 0, id="reviewer_token"),
+    ],
+)
+def test_the_token_decides_over_http_whether_the_limit_applies(
+    monkeypatch: pytest.MonkeyPatch, authorization: str | None, limit_checks: int
+) -> None:
+    queue = _queued_with(monkeypatch)
+    queue.return_value = {"job_id": "j"}
+    ip_limit = AsyncMock()
+    monkeypatch.setattr(public_summarize, "enforce_public_rate_limit", ip_limit)
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(settings, "jwt_secret", SecretStr("k" * 32))
+    if authorization == "reviewer":
+        authorization = f"Bearer {create_token('reviewer')}"
+    app = FastAPI()
+    app.include_router(public_summarize.router)
+
+    response = TestClient(app).post(
+        "/api/v1/public/summarize",
+        json={"input_text": "An article to summarize."},
+        headers={"Authorization": authorization} if authorization else {},
+    )
+
+    assert response.status_code == 200
+    assert ip_limit.await_count == limit_checks

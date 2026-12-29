@@ -46,7 +46,7 @@ async def enforce_public_rate_limit(request: Request, scope: RateLimitScope) -> 
         log.info("public rate limit exceeded", key=key, retry_after=retry_after)
         raise HTTPException(
             status_code=429,
-            detail="Przekroczono limit podsumowań. Spróbuj ponownie później.",
+            detail="Przekroczono limit podsumowań. Spróbuj ponownie później. Po zalogowaniu na stronie limit nie obowiązuje.",
             headers={"Retry-After": str(retry_after)},
         )
 
@@ -83,7 +83,8 @@ def _fact_checks_since(since: datetime) -> dict:
 async def enforce_public_web_search_limit() -> None:
     """One budget for every visitor together, since a per-IP limit does not stop a pool of addresses.
     Each staged summary and each fact check spends one search, counted from the jobs themselves by
-    when it was asked for; like the per-IP limit, parallel requests can overshoot by a few."""
+    when it was asked for; like the per-IP limit, parallel requests can overshoot by a few. Searches of logged-in visitors
+    count too, although the budget never stops them."""
     now = datetime.now(UTC)
     since = now - _WEB_SEARCH_WINDOW
     jobs_collection = get_jobs_collection()
@@ -101,6 +102,6 @@ async def enforce_public_web_search_limit() -> None:
     log.info("public web search limit exceeded", used=used, retry_after=retry_after)
     raise HTTPException(
         status_code=429,
-        detail="Wyczerpano dzienny limit podsumowań z wyszukiwaniem w sieci (kontekst z sieci, sprawdzanie faktów). Spróbuj bez tych opcji albo jutro.",
+        detail="Wyczerpano dzienny limit podsumowań z wyszukiwaniem w sieci (kontekst z sieci, sprawdzanie faktów). Spróbuj bez tych opcji albo jutro. Po zalogowaniu na stronie limit nie obowiązuje.",
         headers={"Retry-After": str(retry_after)},
     )

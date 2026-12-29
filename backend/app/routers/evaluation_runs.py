@@ -7,7 +7,7 @@ from bson import ObjectId
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pymongo import DESCENDING
 
-from ..core.auth import require_auth
+from ..core.auth import require_admin
 from ..core.config import settings
 from ..core.mongo import get_evaluation_runs_collection, get_evaluation_sets_collection
 from ..schemas.evaluation_run_api import (
@@ -54,7 +54,7 @@ async def find_evaluation_run_or_404(run_id: str, projection: dict | None = None
 @router.post(
     "/evaluation-sets/{set_id}/runs",
     response_model=EvaluationRunCreateResponse,
-    dependencies=[Depends(require_auth)],
+    dependencies=[Depends(require_admin)],
 )
 async def create_evaluation_run(
     set_id: str,
@@ -246,7 +246,7 @@ async def _run_entries_with_set_fields(run_id: str) -> list[EvaluationRunEntryRe
 @router.post(
     "/runs/{run_id}/judges",
     response_model=JudgesQueuedResponse,
-    dependencies=[Depends(require_auth)],
+    dependencies=[Depends(require_admin)],
 )
 async def judge_run(
     run_id: str,
@@ -322,7 +322,7 @@ def _supported_judge_model(judge_model: str) -> str:
 @router.post(
     "/runs/{run_id}/resume",
     response_model=EvaluationRunResumeResponse,
-    dependencies=[Depends(require_auth)],
+    dependencies=[Depends(require_admin)],
 )
 async def resume_evaluation_run(
     run_id: str,
@@ -349,7 +349,7 @@ async def resume_evaluation_run(
 @router.delete(
     "/runs/{run_id}",
     response_model=EvaluationRunDeletedResponse,
-    dependencies=[Depends(require_auth)],
+    dependencies=[Depends(require_admin)],
 )
 async def delete_evaluation_run(run_id: str) -> EvaluationRunDeletedResponse:
     result = await get_evaluation_runs_collection().delete_one({"_id": ObjectId(run_id)})

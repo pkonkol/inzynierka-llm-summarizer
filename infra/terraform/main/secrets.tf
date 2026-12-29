@@ -7,6 +7,7 @@ locals {
     openalex_api_key   = { env = "OPENALEX_API_KEY", version = "latest" }
     factcheck_api_key  = { env = "FACTCHECK_API_KEY", version = "latest" }
     auth_secret        = { env = "AUTH_SECRET", version = "latest" }
+    reviewer_secrets   = { env = "REVIEWER_SECRETS", version = "latest" } # JSON: name -> password
     jwt_secret         = { env = "JWT_SECRET", version = "latest" }
     supported_models   = { env = "SUPPORTED_MODELS", version = "latest" }
   }

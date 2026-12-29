@@ -1,9 +1,10 @@
-from typing import Self
+from typing import Annotated, Self
 
 import structlog
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import Field, model_validator
 
+from ..core.auth import is_logged_in
 from ..core.config import settings
 from ..core.mongo import get_jobs_collection
 from ..core.rate_limit import enforce_public_rate_limit, enforce_public_web_search_limit
@@ -19,6 +20,8 @@ from .summarize import queue_summarization_job
 
 router = APIRouter(prefix="/api/v1/public", tags=["public"])
 log = structlog.get_logger(__name__)
+
+LoggedIn = Annotated[bool, Depends(is_logged_in)]
 
 
 class PublicSummarizeRequest(SummarizeSourceRequest):
@@ -65,20 +68,22 @@ async def _enforce_fact_check_limits(request: Request) -> None:
 @router.post(
     "/summarize",
     response_model=JobCreatedResponse,
-    summary="Create a summarize job without logging in (rate limited)",
+    summary="Create a summarize job without logging in (rate limited unless logged in)",
     responses={503: {"description": "check_facts set and search API keys missing on the server"}},
 )
 async def create_public_summarize_job(
     payload: PublicSummarizeRequest,
     background_tasks: BackgroundTasks,
     request: Request,
+    logged_in: LoggedIn,
 ) -> JobCreatedResponse:
     if payload.check_facts:
         _require_fact_check_available()
     # Inside the handler so a request the body validation rejects does not spend the caller's quota.
-    await enforce_public_rate_limit(request, "summarize")
-    if payload.check_facts:
-        await _enforce_fact_check_limits(request)
+    if not logged_in:
+        await enforce_public_rate_limit(request, "summarize")
+        if payload.check_facts:
+            await _enforce_fact_check_limits(request)
 
     return await queue_summarization_job(
         payload,
@@ -96,21 +101,22 @@ async def create_public_summarize_job(
 @router.post(
     "/jobs/{job_id}/fact-check",
     status_code=202,
-    summary="Start a fact check of a completed public summary (daily limit)",
+    summary="Start a fact check of a completed public summary (daily limit unless logged in)",
     responses={
         404: {"description": "No public job"},
         409: {"description": "Not startable now"},
         503: {"description": "Search API keys missing on the server"},
     },
 )
-async def request_public_fact_check(job_id: str, request: Request) -> None:
+async def request_public_fact_check(job_id: str, request: Request, logged_in: LoggedIn) -> None:
     log.debug("public fact check requested", job_id=job_id)
     job = await get_jobs_collection().find_one({"job_id": job_id, "origin": "public"}, {"_id": 1})
     if job is None:
         raise HTTPException(status_code=404, detail="Nie znaleziono podsumowania.")
 
     _require_fact_check_available()
-    await _enforce_fact_check_limits(request)
+    if not logged_in:
+        await _enforce_fact_check_limits(request)
     try:
         await start_fact_check(job_id)
     except FactCheckNotAllowedError as exc:

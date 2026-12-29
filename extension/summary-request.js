@@ -3,7 +3,7 @@ import { addHistoryEntry } from "./history-store.js";
 
 const SETTINGS_KEY = "lastSettings";
 // Mirrors public_max_input_chars in backend/app/core/config.py.
-const MAX_PUBLIC_INPUT_CHARS = 30_000;
+const MAX_PUBLIC_INPUT_CHARS = 120_000;
 
 export const DEFAULT_SETTINGS = {
   presetKey: null,

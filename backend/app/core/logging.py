@@ -26,6 +26,7 @@ def _secret_values() -> list[str]:
         settings.openrouter_api_key,
         settings.auth_secret,
         settings.jwt_secret,
+        *settings.reviewer_secrets.values(),
     ):
         if secret is None:
             continue

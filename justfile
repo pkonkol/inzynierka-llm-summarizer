@@ -298,7 +298,7 @@ test-quick *args: e2e-preflight e2e-reset-db
 test-long *args: e2e-preflight e2e-reset-db
     E2E_TARGET=local E2E_LLM=env npx playwright test "$@"
 
-# E2E: @smoke against production; one real public summary (1 of the 5/h public limit), admin read-only
+# E2E: @smoke against production; one real public summary (1 of the 30/h public limit), admin read-only
 [group('e2e')]
 [working-directory('e2e')]
 [positional-arguments]
@@ -468,7 +468,7 @@ gcp_service := "llm-summarizer-backend"
 # Steady state from infra/terraform/main/cloudrun.tf; demo-off writes these back
 steady_cpu := "2"
 steady_memory := "1024Mi"
-steady_rate_limit := "5"
+steady_rate_limit := "30"
 
 # GCP: one warm instance and a raised public rate limit for a live demo; billed per hour until demo-off
 [group('gcp')]

@@ -452,7 +452,7 @@
         "tags": [
           "public"
         ],
-        "summary": "Create a summarize job without logging in (rate limited)",
+        "summary": "Create a summarize job without logging in (rate limited unless logged in)",
         "operationId": "create_public_summarize_job_api_v1_public_summarize_post",
         "requestBody": {
           "content": {
@@ -488,7 +488,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/public/jobs/{job_id}/fact-check": {
@@ -496,8 +501,13 @@
         "tags": [
           "public"
         ],
-        "summary": "Start a fact check of a completed public summary (daily limit)",
+        "summary": "Start a fact check of a completed public summary (daily limit unless logged in)",
         "operationId": "request_public_fact_check_api_v1_public_jobs__job_id__fact_check_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "job_id",
@@ -4718,7 +4728,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 30000,
+                "maxLength": 120000,
                 "minLength": 1
               },
               {

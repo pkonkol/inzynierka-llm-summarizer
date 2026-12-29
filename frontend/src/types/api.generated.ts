@@ -150,7 +150,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a summarize job without logging in (rate limited) */
+        /** Create a summarize job without logging in (rate limited unless logged in) */
         post: operations["create_public_summarize_job_api_v1_public_summarize_post"];
         delete?: never;
         options?: never;
@@ -167,7 +167,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start a fact check of a completed public summary (daily limit) */
+        /** Start a fact check of a completed public summary (daily limit unless logged in) */
         post: operations["request_public_fact_check_api_v1_public_jobs__job_id__fact_check_post"];
         delete?: never;
         options?: never;

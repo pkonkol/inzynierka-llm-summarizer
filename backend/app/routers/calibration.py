@@ -4,7 +4,7 @@ from typing import Annotated
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..core.auth import require_auth
+from ..core.auth import require_admin
 from ..core.config import settings
 from ..schemas.calibration_api import (
     BlindDisagreement,
@@ -45,7 +45,7 @@ CalibrationDataDir = Annotated[Path, Depends(require_calibration_data_dir)]
 router = APIRouter(
     prefix="/api/v1/research/calibration",
     tags=["calibration"],
-    dependencies=[Depends(require_auth), Depends(require_calibration_data_dir)],
+    dependencies=[Depends(require_admin), Depends(require_calibration_data_dir)],
 )
 
 

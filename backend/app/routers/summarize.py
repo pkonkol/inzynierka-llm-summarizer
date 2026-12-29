@@ -6,7 +6,7 @@ import structlog
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pymongo.errors import DuplicateKeyError
 
-from ..core.auth import require_auth
+from ..core.auth import require_admin, require_auth
 from ..core.mongo import get_jobs_collection
 from ..schemas.context_expansion import ContextExpansionMode
 from ..schemas.job_api import (
@@ -231,7 +231,9 @@ async def get_job_status(job_id: str) -> JobStatusResponse:
     return JobStatusResponse.model_validate(job_data)
 
 
-@router.delete("/{job_id}", response_model=JobDeletedResponse, dependencies=[Depends(require_auth)])
+@router.delete(
+    "/{job_id}", response_model=JobDeletedResponse, dependencies=[Depends(require_admin)]
+)
 async def delete_job(job_id: str) -> JobDeletedResponse:
     result = await get_jobs_collection().delete_one({"job_id": job_id})
     if result.deleted_count == 0:

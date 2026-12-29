@@ -1,5 +1,5 @@
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from app.core.config import Settings
 
@@ -71,3 +71,33 @@ def test_the_default_public_and_title_model_is_the_non_reasoning_deepseek() -> N
 
 def test_the_default_gemini_catalogue_offers_gemini_4_hydrogen() -> None:
     assert "gemini-4-hydrogen" in Settings().supported_models["gemini"]
+
+
+@pytest.mark.parametrize(
+    ("reviewer_secrets", "message"),
+    [
+        pytest.param({"reviewer": ""}, "empty password", id="empty"),
+        pytest.param({"reviewer": "admin-pass"}, "must differ", id="same_as_admin"),
+        pytest.param({"reviewer": "x", "supervisor": "x"}, "must differ", id="same_twice"),
+    ],
+)
+def test_an_ambiguous_reviewer_password_refuses_to_start(
+    reviewer_secrets: dict[str, str], message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        Settings(auth_secret=SecretStr("admin-pass"), reviewer_secrets=reviewer_secrets)
+
+
+def test_reviewer_passwords_are_read_from_one_json_variable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("REVIEWER_SECRETS", '{"reviewer": "first", "supervisor": "second"}')
+
+    settings = Settings(_env_file=None)
+
+    assert {
+        name: secret.get_secret_value() for name, secret in settings.reviewer_secrets.items()
+    } == {
+        "reviewer": "first",
+        "supervisor": "second",
+    }

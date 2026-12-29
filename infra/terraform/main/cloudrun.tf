@@ -9,7 +9,7 @@ locals {
     MONGODB_JOBS_COLLECTION    = "jobs"
     AUTH_ENABLED               = "true"
     LOG_FORMAT                 = "json"
-    PUBLIC_RATE_LIMIT_REQUESTS = "5" # The steady-state value: a temporary raise is a manual gcloud override, and the next deploy brings this back.
+    PUBLIC_RATE_LIMIT_REQUESTS = "30" # The steady-state value: a temporary raise is a manual gcloud override, and the next deploy brings this back.
     CORS_ALLOWED_ORIGINS = jsonencode([
       "https://${var.project_id}.web.app",
       "https://${var.project_id}.firebaseapp.com",

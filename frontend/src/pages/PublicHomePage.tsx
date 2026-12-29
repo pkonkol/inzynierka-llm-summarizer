@@ -13,10 +13,11 @@ import { LinkButton } from "../components/ui/LinkButton";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useFetchOnMount } from "../hooks/useFetchOnMount";
 import { useHandoffJob } from "../hooks/useHandoffJob";
+import { useIsLoggedIn } from "../hooks/useIsLoggedIn";
 import { usePublicSummary } from "../hooks/usePublicSummary";
 import type { SummarySpec } from "../types/api.generated";
 import { MAX_PUBLIC_PASTED_CHARS } from "../utils/jobs";
-import { LOGIN_PATH } from "../utils/routing";
+import { LOGIN_FROM_PUBLIC_PATH, SUMMARIES_NEW_PATH } from "../utils/routing";
 
 const DEFAULT_LANGUAGE = "auto";
 const DEFAULT_DENSITY = 0.5;
@@ -38,6 +39,7 @@ export function PublicHomePage() {
   );
   const { state, submit, followJob, checkFacts } = usePublicSummary();
   const handoff = useHandoffJob();
+  const isLoggedIn = useIsLoggedIn();
 
   const [content, setContent] = useState("");
   const [selectedPresetKey, setSelectedPresetKey] = useState<string | null>(null);
@@ -111,7 +113,14 @@ export function PublicHomePage() {
       <header className="shrink-0 border-b border-hairline">
         <div className="mx-auto flex h-nav max-w-frame items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <h1 className="font-bold">Podsumowania</h1>
-          <LinkButton href={LOGIN_PATH}>Zaloguj</LinkButton>
+          {isLoggedIn ? (
+            <div className="flex items-center gap-4">
+              <span>Bez limitów</span>
+              <LinkButton href={SUMMARIES_NEW_PATH}>Konsola</LinkButton>
+            </div>
+          ) : (
+            <LinkButton href={LOGIN_FROM_PUBLIC_PATH}>Zaloguj</LinkButton>
+          )}
         </div>
       </header>
 

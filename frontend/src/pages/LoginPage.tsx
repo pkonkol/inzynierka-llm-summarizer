@@ -1,14 +1,14 @@
 import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
 
-import { login, setToken } from "../api/client";
+import { errorText, login, setToken } from "../api/client";
 import { Alert } from "../components/ui/Alert";
 import { Button } from "../components/ui/Button";
 import { FieldLabel, Input } from "../components/ui/Field";
 import { Panel } from "../components/ui/Panel";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useIsLoggedIn } from "../hooks/useIsLoggedIn";
-import { navigateTo, redirectTo, SUMMARIES_NEW_PATH } from "../utils/routing";
+import { navigateTo, redirectTo, returnPathAfterLogin } from "../utils/routing";
 
 export function LoginPage() {
   useDocumentTitle("Logowanie");
@@ -16,10 +16,12 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const isLoggedIn = useIsLoggedIn();
+  // Read once: logging in changes the address before the effect below runs.
+  const [returnPath] = useState(returnPathAfterLogin);
 
   useEffect(() => {
-    if (isLoggedIn) redirectTo(SUMMARIES_NEW_PATH);
-  }, [isLoggedIn]);
+    if (isLoggedIn) redirectTo(returnPath);
+  }, [isLoggedIn, returnPath]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -29,9 +31,9 @@ export function LoginPage() {
     try {
       const { token } = await login(password);
       setToken(token);
-      navigateTo(SUMMARIES_NEW_PATH);
-    } catch {
-      setError("Nieprawidłowe hasło");
+      navigateTo(returnPath);
+    } catch (loginError) {
+      setError(`Nie udało się zalogować: ${errorText(loginError)}`);
       setIsLoading(false);
     }
   };

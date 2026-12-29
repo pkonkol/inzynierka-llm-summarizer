@@ -168,7 +168,7 @@ Nazwy odpowiadają plikom w `src/components`.
 - Nazwa modułu i opis z NavDock (np. „Podsumowania · Nowe. Formularz nowego podsumowania…”) są w Tooltipie.
 - `/design` (katalog systemu, tylko serwer deweloperski) jest wyszarzony i przesunięty w prawo: narzędzie autora.
 - Mobile: jeden wiersz z przewijaniem w poziomie.
-- Strona publiczna nie ma tego paska: tylko nazwa `podsumowania` i „Zaloguj”.
+- Strona publiczna nie ma tego paska: tylko nazwa `podsumowania` i „Zaloguj”, a po zalogowaniu napis „Bez limitów” i „Konsola”.
 
 ## 8. Treść
 

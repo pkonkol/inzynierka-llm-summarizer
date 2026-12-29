@@ -40,6 +40,15 @@ const EVALUATION_RUN_PATTERN = new RegExp(`^${EVALUATION_SETS_PATH}/runs/([^/]+)
 const EVALUATION_SET_PATTERN = new RegExp(`^${EVALUATION_SETS_PATH}/([^/]+)$`);
 const CONTEXT_EXPANSION_DEV_PATTERN = new RegExp(`^${CONTEXT_EXPANSION_DEV_PATH}/([^/]+)$`);
 
+const RETURN_PARAM = "return";
+export const LOGIN_FROM_PUBLIC_PATH = `${LOGIN_PATH}?${RETURN_PARAM}=${PUBLIC_HOME_PATH}`;
+
+/** Only the public page is honoured, so a crafted login link cannot send anyone elsewhere. */
+export function returnPathAfterLogin(): string {
+  const requested = new URLSearchParams(window.location.search).get(RETURN_PARAM);
+  return requested === PUBLIC_HOME_PATH ? PUBLIC_HOME_PATH : SUMMARIES_NEW_PATH;
+}
+
 /** `tab` is what the navigation bar highlights; the rest is what the page needs to render. */
 export type AdminRoute =
   | { tab: "new" }

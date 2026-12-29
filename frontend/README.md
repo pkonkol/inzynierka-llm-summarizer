@@ -2,7 +2,7 @@
 
 How to run, check and build the SPA. Recipes run from the repository root.
 
-- `/` — public page: no login, rate-limited, three summary kinds and a density slider.
+- `/` — public page: no login needed, rate-limited for visitors who are not logged in, three summary kinds and a density slider.
 - `/admin/*` — research console: jobs, evaluation sets and runs; `/login` when auth is on.
 - `/design` — design-system gallery, dev server only.
 
